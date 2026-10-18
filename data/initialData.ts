@@ -158,12 +158,12 @@ export const INITIAL_CATEGORIES: MindCategory[] = [
     id: 'work',
     name: 'Work',
     symbol: 'W',
-    color: '#2563EB', // Bright Royal Blue
+    color: '#EC4899', // Vibrant Pink (Work Cluster)
     description: 'Emails, team docs, client presentations, and schedules',
     finish: 'pearl',
     orbitRadius: 4.6,
     orbitAngle: 0.4,
-    elevation: 0.55,
+    elevation: 0.35,
   },
   {
     id: 'personal',
@@ -185,7 +185,7 @@ export const INITIAL_CATEGORIES: MindCategory[] = [
     finish: 'glass',
     orbitRadius: 4.6,
     orbitAngle: 3.54,
-    elevation: 0.5,
+    elevation: 0.4,
   },
   {
     id: 'storage',
@@ -196,7 +196,7 @@ export const INITIAL_CATEGORIES: MindCategory[] = [
     finish: 'glass',
     orbitRadius: 4.6,
     orbitAngle: 5.11,
-    elevation: -0.5,
+    elevation: -0.45,
   },
 ];
 

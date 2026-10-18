@@ -19,6 +19,8 @@ import {
 const _tempVecA = new THREE.Vector3();
 const _camGoalPos = new THREE.Vector3();
 const _camGoalTarget = new THREE.Vector3();
+const _projAnchorVec = new THREE.Vector3();
+const _projCenterVec = new THREE.Vector3();
 
 // Cache procedural CanvasTextures by (symbol + color)
 const textureCache = new Map<string, THREE.CanvasTexture>();
@@ -153,10 +155,28 @@ function computeFileLocalOffset(index: number, total: number): [number, number, 
 }
 
 export function getCategoryPosition(cat: MindCategory): [number, number, number] {
-  const x = Math.cos(cat.orbitAngle) * cat.orbitRadius;
-  const z = Math.sin(cat.orbitAngle) * cat.orbitRadius;
-  const y = cat.elevation;
+  const radius = Number.isFinite(cat.orbitRadius) && cat.orbitRadius > 0 ? cat.orbitRadius : 4.6;
+  const angle = Number.isFinite(cat.orbitAngle) ? cat.orbitAngle : 0.4;
+  const elevation = Number.isFinite(cat.elevation) ? cat.elevation : 0.35;
+  const x = Math.cos(angle) * radius;
+  const z = Math.sin(angle) * radius;
+  const y = elevation;
   return [x, y, z];
+}
+
+export function resolveClusterDisplayMeta(cat: MindCategory): {
+  title: string;
+  symbol: string;
+  color: string;
+} {
+  const isWork = cat.id === 'work' || cat.name?.trim().toLowerCase() === 'work';
+  const title = isWork ? 'Work' : (cat.name && cat.name.trim()) || 'Cluster';
+  const symbol = isWork ? 'W' : (cat.symbol && cat.symbol.trim()) || title.charAt(0).toUpperCase();
+  const color =
+    isWork && (!cat.color || cat.color.toLowerCase() === '#2563eb')
+      ? '#EC4899'
+      : cat.color || '#EC4899';
+  return { title, symbol, color };
 }
 
 function getMaterialProps(finish: MaterialFinish, isOuterBubble = false) {
@@ -210,7 +230,6 @@ export function computeTargetBallPosition(
   allFiles: MindFileNode[],
   overrideCoord?: [number, number, number]
 ): [number, number, number] {
-  // 1. Direct MCP coordinate mutation override (via useRef without React state loop)
   if (overrideCoord) {
     return overrideCoord;
   }
@@ -218,7 +237,6 @@ export function computeTargetBallPosition(
     return file.coordinateOverride;
   }
 
-  // 2. Retrieved / Highlighted ball pulled forward to inspection arc
   const retrievedIdx = retrievedFileIds.indexOf(file.id);
   if (
     retrievedIdx !== -1 &&
@@ -379,10 +397,11 @@ const FileBubbleNode: React.FC<FileBubbleNodeProps> = ({
   const currentPosRef = useRef<THREE.Vector3>(new THREE.Vector3(...catPos));
   const currentScaleRef = useRef<number>(1);
 
+  const displayMeta = useMemo(() => resolveClusterDisplayMeta(category), [category]);
   const maxAniso = useMemo(() => gl.capabilities.getMaxAnisotropy(), [gl]);
   const ballTexture = useMemo(
-    () => getAppBallTexture(file.appSymbol || 'F', category.color, maxAniso),
-    [file.appSymbol, category.color, maxAniso]
+    () => getAppBallTexture(file.appSymbol || 'F', displayMeta.color, maxAniso),
+    [file.appSymbol, displayMeta.color, maxAniso]
   );
 
   const matProps = useMemo(() => getMaterialProps(category.finish, false), [category.finish]);
@@ -516,7 +535,7 @@ const FileBubbleNode: React.FC<FileBubbleNodeProps> = ({
         <mesh ref={haloRef}>
           <sphereGeometry args={[baseBallSize, 24, 24]} />
           <meshBasicMaterial
-            color={category.color}
+            color={displayMeta.color}
             transparent
             opacity={isSelected ? 0.28 : isSorting ? 0.22 : 0.16}
             depthWrite={false}
@@ -544,7 +563,7 @@ const FileBubbleNode: React.FC<FileBubbleNodeProps> = ({
         <meshPhysicalMaterial
           map={ballTexture}
           color="#FFFFFF"
-          emissive={category.color}
+          emissive={displayMeta.color}
           emissiveIntensity={
             isSelected ? 0.24 : isRetrieved || isSorting ? 0.18 : hovered ? 0.12 : 0.04
           }
@@ -575,18 +594,18 @@ const FileBubbleNode: React.FC<FileBubbleNodeProps> = ({
             }`}
           >
             <div
-              className={`px-2.5 py-1 rounded-xl backdrop-blur-md border transition-all whitespace-nowrap ${
+              className={`px-2.5 py-1 rounded-xl border transition-all whitespace-nowrap ${
                 isSelected
                   ? 'bg-slate-900 text-white border-slate-900 shadow-lg scale-105'
                   : isRetrieved
                   ? 'bg-white text-slate-900 border-blue-500 shadow-md ring-2 ring-blue-500/20'
-                  : 'bg-white/90 text-slate-800 border-slate-200/90 shadow-xs hover:bg-white hover:shadow-md'
+                  : 'bg-white/95 text-slate-800 border-slate-200/90 shadow-xs hover:bg-white hover:shadow-md'
               }`}
             >
               <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-tight">
                 <span
                   className="w-4 h-4 rounded-full text-white text-[9px] font-extrabold flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: category.color }}
+                  style={{ backgroundColor: displayMeta.color }}
                 >
                   {file.appSymbol}
                 </span>
@@ -611,7 +630,6 @@ const FileBubbleNode: React.FC<FileBubbleNodeProps> = ({
 
 const CategoryClusterShell: React.FC<{
   category: MindCategory;
-  categoryFileCount: number;
   explosionLevel: number;
   isExpanded: boolean;
   isFocused: boolean;
@@ -620,7 +638,6 @@ const CategoryClusterShell: React.FC<{
   onSelectCategory: (categoryId: string) => void;
 }> = ({
   category,
-  categoryFileCount,
   explosionLevel,
   isExpanded,
   isFocused,
@@ -635,16 +652,12 @@ const CategoryClusterShell: React.FC<{
   const [hovered, setHovered] = useState(false);
 
   const catPos = useMemo(() => getCategoryPosition(category), [category]);
+  const displayMeta = useMemo(() => resolveClusterDisplayMeta(category), [category]);
   const shellMatProps = useMemo(() => getMaterialProps(category.finish, true), [category.finish]);
   const maxAniso = useMemo(() => gl.capabilities.getMaxAnisotropy(), [gl]);
   const hubEmblemTexture = useMemo(
-    () =>
-      getAppBallTexture(
-        category.symbol || category.name.charAt(0),
-        category.color,
-        maxAniso
-      ),
-    [category.symbol, category.name, category.color, maxAniso]
+    () => getAppBallTexture(displayMeta.symbol, displayMeta.color, maxAniso),
+    [displayMeta.symbol, displayMeta.color, maxAniso]
   );
 
   const effectiveExplosion = Math.max(
@@ -732,7 +745,7 @@ const CategoryClusterShell: React.FC<{
         <meshPhysicalMaterial
           map={hubEmblemTexture}
           color="#FFFFFF"
-          emissive={category.color}
+          emissive={displayMeta.color}
           emissiveIntensity={isFocused || hovered ? 0.18 : 0.06}
           metalness={0.15}
           roughness={0.15}
@@ -759,8 +772,8 @@ const CategoryClusterShell: React.FC<{
       >
         <sphereGeometry args={[1.08, 44, 44]} />
         <meshPhysicalMaterial
-          color={category.color}
-          emissive={category.color}
+          color={displayMeta.color}
+          emissive={displayMeta.color}
           emissiveIntensity={hovered || isFocused ? 0.15 : 0.05}
           metalness={shellMatProps.metalness}
           roughness={shellMatProps.roughness}
@@ -774,32 +787,81 @@ const CategoryClusterShell: React.FC<{
           depthWrite={false}
         />
       </mesh>
-
-      <Html position={[0, 1.32, 0]} center distanceFactor={12} zIndexRange={[20, 0]}>
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onSelectCategory(category.id);
-          }}
-          className="px-3.5 py-1.5 rounded-full bg-white/95 backdrop-blur-md border border-slate-200/90 hover:border-slate-400 text-slate-900 shadow-md transition-transform duration-150 hover:scale-105 whitespace-nowrap"
-        >
-          <div className="flex items-center gap-2">
-            <span
-              className="w-3 h-3 rounded-full shrink-0"
-              style={{ backgroundColor: category.color }}
-            />
-            <span className="font-display font-bold text-xs tracking-tight">
-              {category.name}
-            </span>
-            <span className="text-[11px] text-slate-500 font-medium tabular-nums">
-              · {categoryFileCount}
-            </span>
-          </div>
-        </button>
-      </Html>
     </group>
   );
+};
+
+/**
+ * Deterministic 3D-to-2D Cluster Label Projection Engine:
+ * Calculates exact 2D screen coordinates for every cluster sphere (Work, Personal, Skills, Storage, etc.)
+ * on every frame regardless of sphere radius, explosion level, or Z-depth, updating DOM anchor tags directly via ref.
+ */
+const ClusterLabelProjectionEngine: React.FC<{
+  categories: MindCategory[];
+  explosionLevel: number;
+  expandedCategoryIds: string[];
+  focusedCategoryId: string | null;
+  visible: boolean;
+  anchorDomRefs: React.MutableRefObject<Record<string, HTMLButtonElement | null>>;
+}> = ({
+  categories,
+  explosionLevel,
+  expandedCategoryIds,
+  focusedCategoryId,
+  visible,
+  anchorDomRefs,
+}) => {
+  const { camera, size } = useThree();
+
+  useFrame(() => {
+    for (let i = 0; i < categories.length; i++) {
+      const cat = categories[i];
+      const el = anchorDomRefs.current[cat.id];
+      if (!el) continue;
+
+      if (!visible) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+
+      const [cx, cy, cz] = getCategoryPosition(cat);
+      const isExpanded =
+        expandedCategoryIds.includes(cat.id) || focusedCategoryId === cat.id;
+      const effectiveExp = Math.max(explosionLevel, isExpanded ? 0.95 : 0.0);
+
+      // Compute active outer sphere radius regardless of explosion or core scale
+      const currentShellRadius = 1.08 * THREE.MathUtils.lerp(1.0, 0.48, effectiveExp);
+      const anchorOffsetY = Math.max(currentShellRadius, 0.52) + 0.36;
+
+      // Check camera-space depth so all spheres in front of camera lens render their badge
+      _projCenterVec.set(cx, cy, cz).applyMatrix4(camera.matrixWorldInverse);
+      const isInFrontOfCamera = _projCenterVec.z < -0.05;
+
+      // Project 3D anchor point above the sphere into 2D Normalized Device Coordinates
+      _projAnchorVec.set(cx, cy + anchorOffsetY, cz);
+      _projAnchorVec.project(camera);
+
+      if (!isInFrontOfCamera || !Number.isFinite(_projAnchorVec.x) || !Number.isFinite(_projAnchorVec.y)) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+
+      const rawX = (_projAnchorVec.x * 0.5 + 0.5) * size.width;
+      const rawY = (-_projAnchorVec.y * 0.5 + 0.5) * size.height;
+
+      // Clamp to safe viewport boundaries so top/elevated spheres (like Work) never clip under the navbar
+      const safeX = THREE.MathUtils.clamp(rawX, 72, Math.max(72, size.width - 72));
+      const safeY = THREE.MathUtils.clamp(rawY, 68, Math.max(68, size.height - 54));
+
+      el.style.opacity = '1';
+      el.style.pointerEvents = 'auto';
+      el.style.transform = `translate3d(${safeX.toFixed(1)}px, ${safeY.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    }
+  });
+
+  return null;
 };
 
 const FormationStageLabels: React.FC<{
@@ -996,6 +1058,7 @@ export const SpatialMindMap: React.FC<SpatialMindMapProps> = ({
 }) => {
   const controlsRef = useRef<any>(null);
   const worldPositionsRef = useRef<Record<string, THREE.Vector3>>({});
+  const anchorDomRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [webglLost, setWebglLost] = useState(false);
 
   // Dispose cached procedural textures on component unmount
@@ -1008,7 +1071,7 @@ export const SpatialMindMap: React.FC<SpatialMindMapProps> = ({
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
   return (
-    <div className="relative w-full h-full bg-gradient-to-b from-[#F8FAFC] via-[#EFF4FB] to-[#E2E8F0] select-none pointer-events-auto">
+    <div className="relative w-full h-full bg-gradient-to-b from-[#F8FAFC] via-[#EFF4FB] to-[#E2E8F0] select-none pointer-events-auto overflow-hidden">
       {webglLost ? (
         <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center">
           <p className="text-lg font-display font-bold text-slate-900 mb-2">
@@ -1026,145 +1089,208 @@ export const SpatialMindMap: React.FC<SpatialMindMapProps> = ({
           </button>
         </div>
       ) : (
-        <Canvas
-          dpr={[1, 2]}
-          camera={{ position: [0, 3.2, 12.2], fov: 44, near: 0.1, far: 120 }}
-          onCreated={({ gl }) => {
-            gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-            const canvas = gl.domElement;
-            canvas.addEventListener('webglcontextlost', (e) => {
-              e.preventDefault();
-              setWebglLost(true);
-            });
-            canvas.addEventListener('webglcontextrestored', () => {
-              setWebglLost(false);
-            });
-          }}
-        >
-          <BrightStudioEnvironmentSetup />
+        <>
+          <Canvas
+            dpr={[1, 2]}
+            camera={{ position: [0, 3.2, 12.2], fov: 44, near: 0.1, far: 120 }}
+            onCreated={({ gl }) => {
+              gl.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+              const canvas = gl.domElement;
+              canvas.addEventListener('webglcontextlost', (e) => {
+                e.preventDefault();
+                setWebglLost(true);
+              });
+              canvas.addEventListener('webglcontextrestored', () => {
+                setWebglLost(false);
+              });
+            }}
+          >
+            <BrightStudioEnvironmentSetup />
 
-          <ambientLight intensity={0.85} color="#FFFFFF" />
-          <directionalLight position={[12, 16, 12]} intensity={1.6} color="#FFFDF9" />
-          <directionalLight position={[-10, 6, -8]} intensity={0.8} color="#E0F2FE" />
-          <pointLight position={[0, 8, 6]} intensity={0.6} color="#FFFFFF" />
+            <ambientLight intensity={0.85} color="#FFFFFF" />
+            <directionalLight position={[12, 16, 12]} intensity={1.6} color="#FFFDF9" />
+            <directionalLight position={[-10, 6, -8]} intensity={0.8} color="#E0F2FE" />
+            <pointLight position={[0, 8, 6]} intensity={0.6} color="#FFFFFF" />
 
-          <FormationStageLabels
-            formation={formation}
-            isSorting={isSorting}
-            activeToolName={activeToolName}
-          />
+            <FormationStageLabels
+              formation={formation}
+              isSorting={isSorting}
+              activeToolName={activeToolName}
+            />
 
-          {/* Category Group Containment Bubbles */}
-          {categories.map((category) => {
-            const catFiles = files.filter((f) => f.categoryId === category.id);
-            const isExpanded = expandedCategoryIds.includes(category.id);
-            const isFocused = focusedCategoryId === category.id;
-            const hasRetrieved = catFiles.some(
-              (f) => retrievedFileIds.includes(f.id) || f.id === selectedFileId
-            );
+            {/* Category Group Containment Bubbles */}
+            {categories.map((category) => {
+              const catFiles = files.filter((f) => f.categoryId === category.id);
+              const isExpanded = expandedCategoryIds.includes(category.id);
+              const isFocused = focusedCategoryId === category.id;
+              const hasRetrieved = catFiles.some(
+                (f) => retrievedFileIds.includes(f.id) || f.id === selectedFileId
+              );
 
-            return (
-              <CategoryClusterShell
-                key={category.id}
-                category={category}
-                categoryFileCount={catFiles.length}
-                explosionLevel={explosionLevel}
-                isExpanded={isExpanded}
-                isFocused={isFocused}
-                hasRetrievedInCat={hasRetrieved}
-                visible={formation === 'clusters'}
-                onSelectCategory={onSelectCategory}
-              />
-            );
-          })}
+              return (
+                <CategoryClusterShell
+                  key={category.id}
+                  category={category}
+                  explosionLevel={explosionLevel}
+                  isExpanded={isExpanded}
+                  isFocused={isFocused}
+                  hasRetrievedInCat={hasRetrieved}
+                  visible={formation === 'clusters'}
+                  onSelectCategory={onSelectCategory}
+                />
+              );
+            })}
 
-          {/* All Everyday & Imported File Balls */}
-          {files.map((file, globalIdx) => {
-            const category =
-              categories.find((c) => c.id === file.categoryId) || categories[0];
-            const catFiles = files.filter((f) => f.categoryId === category.id);
-            const indexInCat = catFiles.findIndex((f) => f.id === file.id);
-            const catPos = getCategoryPosition(category);
+            {/* Deterministic 2D Label Projection Engine for all Cluster Spheres */}
+            <ClusterLabelProjectionEngine
+              categories={categories}
+              explosionLevel={explosionLevel}
+              expandedCategoryIds={expandedCategoryIds}
+              focusedCategoryId={focusedCategoryId}
+              visible={formation === 'clusters'}
+              anchorDomRefs={anchorDomRefs}
+            />
 
-            const isExpanded = expandedCategoryIds.includes(category.id);
-            const isFocused = focusedCategoryId === category.id;
-            const hasRetrievedInCat = catFiles.some(
-              (f) => retrievedFileIds.includes(f.id) || f.id === selectedFileId
-            );
-            const effectiveExplosion = Math.max(
-              explosionLevel,
-              isExpanded || isFocused || hasRetrievedInCat ? 0.95 : 0.0
-            );
+            {/* All Everyday & Imported File Balls */}
+            {files.map((file, globalIdx) => {
+              const category =
+                categories.find((c) => c.id === file.categoryId) || categories[0];
+              const catFiles = files.filter((f) => f.categoryId === category.id);
+              const indexInCat = catFiles.findIndex((f) => f.id === file.id);
+              const catPos = getCategoryPosition(category);
 
-            const matchesSearch =
-              !normalizedQuery ||
-              file.title.toLowerCase().includes(normalizedQuery) ||
-              file.appName.toLowerCase().includes(normalizedQuery) ||
-              file.locationPath.toLowerCase().includes(normalizedQuery) ||
-              file.summary.toLowerCase().includes(normalizedQuery);
+              const isExpanded = expandedCategoryIds.includes(category.id);
+              const isFocused = focusedCategoryId === category.id;
+              const hasRetrievedInCat = catFiles.some(
+                (f) => retrievedFileIds.includes(f.id) || f.id === selectedFileId
+              );
+              const effectiveExplosion = Math.max(
+                explosionLevel,
+                isExpanded || isFocused || hasRetrievedInCat ? 0.95 : 0.0
+              );
 
-            const isSelected = selectedFileId === file.id;
-            const isRetrieved = retrievedFileIds.includes(file.id);
-            const isDimmed =
-              (normalizedQuery.length > 0 && !matchesSearch) ||
-              (retrievedFileIds.length > 0 &&
-                !isRetrieved &&
-                !isSelected &&
-                formation === 'clusters');
+              const matchesSearch =
+                !normalizedQuery ||
+                file.title.toLowerCase().includes(normalizedQuery) ||
+                file.appName.toLowerCase().includes(normalizedQuery) ||
+                file.locationPath.toLowerCase().includes(normalizedQuery) ||
+                file.summary.toLowerCase().includes(normalizedQuery);
 
-            return (
-              <FileBubbleNode
-                key={file.id}
-                file={file}
-                globalIndex={globalIdx}
-                totalFiles={files.length}
-                allFiles={files}
-                category={category}
-                catPos={catPos}
-                indexInCat={Math.max(indexInCat, 0)}
-                totalInCat={catFiles.length}
-                effectiveExplosion={effectiveExplosion}
-                formation={formation}
-                isSorting={isSorting}
-                isSelected={isSelected}
-                isRetrieved={isRetrieved}
-                isDimmed={isDimmed}
-                onSelectFile={onSelectFile}
-                worldPositionsRef={worldPositionsRef}
-                coordinateOverridesRef={coordinateOverridesRef}
-              />
-            );
-          })}
+              const isSelected = selectedFileId === file.id;
+              const isRetrieved = retrievedFileIds.includes(file.id);
+              const isDimmed =
+                (normalizedQuery.length > 0 && !matchesSearch) ||
+                (retrievedFileIds.length > 0 &&
+                  !isRetrieved &&
+                  !isSelected &&
+                  formation === 'clusters');
 
-          <ContactShadows
-            position={[0, -3.9, 0]}
-            opacity={0.26}
-            scale={28}
-            blur={2.6}
-            far={8}
-            color="#64748B"
-          />
+              return (
+                <FileBubbleNode
+                  key={file.id}
+                  file={file}
+                  globalIndex={globalIdx}
+                  totalFiles={files.length}
+                  allFiles={files}
+                  category={category}
+                  catPos={catPos}
+                  indexInCat={Math.max(indexInCat, 0)}
+                  totalInCat={catFiles.length}
+                  effectiveExplosion={effectiveExplosion}
+                  formation={formation}
+                  isSorting={isSorting}
+                  isSelected={isSelected}
+                  isRetrieved={isRetrieved}
+                  isDimmed={isDimmed}
+                  onSelectFile={onSelectFile}
+                  worldPositionsRef={worldPositionsRef}
+                  coordinateOverridesRef={coordinateOverridesRef}
+                />
+              );
+            })}
 
-          <OrbitControls
-            ref={controlsRef}
-            enableDamping
-            dampingFactor={0.05}
-            minDistance={2.4}
-            maxDistance={26}
-            maxPolarAngle={Math.PI * 0.85}
-          />
+            <ContactShadows
+              position={[0, -3.9, 0]}
+              opacity={0.26}
+              scale={28}
+              blur={2.6}
+              far={8}
+              color="#64748B"
+            />
 
-          <CameraChoreographer
-            categories={categories}
-            formation={formation}
-            focusedCategoryId={focusedCategoryId}
-            selectedFileId={selectedFileId}
-            cameraPreset={cameraPreset}
-            explosionLevel={explosionLevel}
-            worldPositionsRef={worldPositionsRef}
-            controlsRef={controlsRef}
-          />
-        </Canvas>
+            <OrbitControls
+              ref={controlsRef}
+              enableDamping
+              dampingFactor={0.05}
+              minDistance={2.4}
+              maxDistance={26}
+              maxPolarAngle={Math.PI * 0.85}
+            />
+
+            <CameraChoreographer
+              categories={categories}
+              formation={formation}
+              focusedCategoryId={focusedCategoryId}
+              selectedFileId={selectedFileId}
+              cameraPreset={cameraPreset}
+              explosionLevel={explosionLevel}
+              worldPositionsRef={worldPositionsRef}
+              controlsRef={controlsRef}
+            />
+          </Canvas>
+
+          {/* 2D Projected Cluster Label Anchor Layer (Rendered above all 3D balls regardless of depth or sphere size) */}
+          <div className="absolute inset-0 pointer-events-none z-20 overflow-hidden">
+            {categories.map((category) => {
+              const displayMeta = resolveClusterDisplayMeta(category);
+              const categoryFileCount = files.filter(
+                (f) => f.categoryId === category.id
+              ).length;
+              const isFocused = focusedCategoryId === category.id;
+
+              return (
+                <button
+                  key={category.id}
+                  ref={(el) => {
+                    anchorDomRefs.current[category.id] = el;
+                  }}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectCategory(category.id);
+                  }}
+                  style={{
+                    position: 'absolute',
+                    left: 0,
+                    top: 0,
+                    opacity: formation === 'clusters' ? 1 : 0,
+                    borderColor: isFocused ? displayMeta.color : 'rgba(226, 232, 240, 0.95)',
+                  }}
+                  className="px-3.5 py-1.5 rounded-full bg-white/95 border hover:border-slate-400 text-slate-900 shadow-md transition-shadow duration-150 hover:shadow-lg whitespace-nowrap cursor-pointer"
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="w-3 h-3 rounded-full shrink-0"
+                      style={{ backgroundColor: displayMeta.color }}
+                    />
+                    <span className="font-display font-bold text-xs tracking-tight text-slate-900">
+                      {displayMeta.title}
+                    </span>
+                    <span
+                      className="px-1.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums"
+                      style={{
+                        backgroundColor: `${displayMeta.color}18`,
+                        color: displayMeta.color,
+                      }}
+                    >
+                      · {categoryFileCount}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </>
       )}
     </div>
   );

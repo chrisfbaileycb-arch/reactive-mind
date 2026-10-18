@@ -1,0 +1,304 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "A multi-tenant 3D spatial mind map workspace owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Display title of the workspace.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the workspace owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "formation": {
+          "type": "string",
+          "description": "Active 3D formation layout mode.",
+          "enum": ["clusters", "daily-flow", "app-grid", "kaleidoscope", "caught-up-smile"],
+          "maxLength": 32
+        },
+        "explosionLevel": {
+          "type": "number",
+          "description": "Cluster expansion ratio between 0 and 1."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the workspace was last updated."
+        }
+      },
+      "required": ["name", "ownerId", "formation", "explosionLevel", "createdAt", "updatedAt"]
+    },
+    "MindCategory": {
+      "title": "MindCategory",
+      "description": "A color-coordinated 3D category cluster sphere inside a workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "description": "Parent workspace ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Category display name.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "symbol": {
+          "type": "string",
+          "description": "1-2 character emblem rendered on the sphere.",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "color": {
+          "type": "string",
+          "description": "Hex color string.",
+          "minLength": 4,
+          "maxLength": 16
+        },
+        "description": {
+          "type": "string",
+          "description": "Short description of the category.",
+          "maxLength": 300
+        },
+        "finish": {
+          "type": "string",
+          "enum": ["glass", "pearl", "metal", "matte"],
+          "maxLength": 16
+        },
+        "orbitRadius": {
+          "type": "number",
+          "description": "Orbital radius in 3D space."
+        },
+        "orbitAngle": {
+          "type": "number",
+          "description": "Orbital angle in radians."
+        },
+        "elevation": {
+          "type": "number",
+          "description": "Y-axis elevation in 3D space."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "ownerId",
+        "name",
+        "symbol",
+        "color",
+        "description",
+        "finish",
+        "orbitRadius",
+        "orbitAngle",
+        "elevation",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MindNode": {
+      "title": "MindNode",
+      "description": "An individual 3D file/item sphere node inside a workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "appSymbol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4
+        },
+        "appName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "locationPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "storageDrive": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fileKind": {
+          "type": "string",
+          "enum": ["email", "document", "photo", "sheet", "note", "video", "folder", "chat"],
+          "maxLength": 24
+        },
+        "sizeLabel": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "updatedAtLabel": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 5000
+        },
+        "importance": {
+          "type": "number"
+        },
+        "workloadPriority": {
+          "type": "string",
+          "enum": ["urgent", "today", "caught-up"],
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "ownerId",
+        "title",
+        "categoryId",
+        "appSymbol",
+        "appName",
+        "locationPath",
+        "storageDrive",
+        "fileKind",
+        "sizeLabel",
+        "updatedAtLabel",
+        "summary",
+        "content",
+        "importance",
+        "workloadPriority",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MindEdge": {
+      "title": "MindEdge",
+      "description": "A semantic or spatial relationship edge between two nodes inside a workspace.",
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceNodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetNodeId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "workspaceId",
+        "ownerId",
+        "sourceNodeId",
+        "targetNodeId",
+        "label",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Top-level workspace metadata document scoped to ownerId."
+    },
+    "/workspaces/{workspaceId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/MindCategory" },
+      "description": "Color-coded category cluster spheres belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/nodes/{nodeId}": {
+      "schema": { "$ref": "#/entities/MindNode" },
+      "description": "3D file and item nodes belonging to a workspace."
+    },
+    "/workspaces/{workspaceId}/edges/{edgeId}": {
+      "schema": { "$ref": "#/entities/MindEdge" },
+      "description": "Semantic relationship edges between nodes in a workspace."
+    }
+  }
+}

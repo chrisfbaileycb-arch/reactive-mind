@@ -14,8 +14,20 @@ export type FormationMode =
 
 export type ConnectedAgentId = 'gemini' | 'claude' | 'mcp-bridge';
 
+export interface WorkspaceMetadata {
+  id: string;
+  name: string;
+  ownerId: string;
+  formation: FormationMode;
+  explosionLevel: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface MindCategory {
   id: string;
+  workspaceId?: string;
+  ownerId?: string;
   name: string;
   symbol: string;
   color: string;
@@ -41,6 +53,8 @@ export interface RealFileMetadata {
 
 export interface MindFileNode {
   id: string;
+  workspaceId?: string;
+  ownerId?: string;
   title: string;
   categoryId: string;
   appSymbol: string;
@@ -56,6 +70,17 @@ export interface MindFileNode {
   workloadPriority: 'urgent' | 'today' | 'caught-up';
   metadata?: RealFileMetadata;
   coordinateOverride?: [number, number, number];
+}
+
+export interface MindEdge {
+  id: string;
+  workspaceId: string;
+  ownerId: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  label: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export interface StorageConnectorConfig {

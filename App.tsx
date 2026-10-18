@@ -23,16 +23,23 @@ import {
   CircleDot,
   HardDrive,
   Radio,
+  Cloud,
+  Database,
+  LogIn,
+  LogOut,
+  UserCheck,
+  GitBranch,
 } from 'lucide-react';
 import { SpatialMindMap } from './components/SpatialMindMap';
 import { ConnectorsModal } from './components/ConnectorsModal';
 import { QuickLaunchModal } from './components/QuickLaunchModal';
 import { PWAInstallModalTrigger, OfflineIndicator } from './components/PWAInstallButton';
 import { useAgentBridge } from './hooks/useAgentBridge';
-import { INITIAL_CATEGORIES, INITIAL_FILES } from './data/initialData';
+import { useMindMapStore } from './hooks/useMindMapStore';
 import {
   MindCategory,
   MindFileNode,
+  MindEdge,
   MaterialFinish,
   FileKind,
   FormationMode,
@@ -177,29 +184,30 @@ const INITIAL_CONNECTORS: StorageConnectorConfig[] = [
 ];
 
 export const App: React.FC = () => {
-  const [categories, setCategories] = useState<MindCategory[]>(() => {
-    const saved = localStorage.getItem('reactive_mind_categories_v5');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        return INITIAL_CATEGORIES;
-      }
-    }
-    return INITIAL_CATEGORIES;
-  });
-
-  const [files, setFiles] = useState<MindFileNode[]>(() => {
-    const saved = localStorage.getItem('reactive_mind_files_v5');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {
-        return INITIAL_FILES;
-      }
-    }
-    return INITIAL_FILES;
-  });
+  // Multi-Tenant Firestore / IndexedDB Repository Hook
+  const {
+    user,
+    isCloudSynced,
+    persistenceMode,
+    workspaceId,
+    categories,
+    files,
+    edges,
+    formation,
+    explosionLevel,
+    authError,
+    clearAuthError,
+    setFormation,
+    setExplosionLevel,
+    upsertCategory,
+    upsertNode,
+    deleteNode,
+    markAllCaughtUp,
+    upsertCategoriesAndNodes,
+    signInGoogle,
+    signInAnonymous,
+    logout,
+  } = useMindMapStore();
 
   const [connectors, setConnectors] = useState<StorageConnectorConfig[]>(() => {
     const saved = localStorage.getItem('reactive_mind_connectors_v5');
@@ -223,9 +231,7 @@ export const App: React.FC = () => {
   const [quickLaunchQuery, setQuickLaunchQuery] = useState<string>('');
   const [quickLaunchIndex, setQuickLaunchIndex] = useState<number>(0);
 
-  // 3D Location Engine State
-  const [formation, setFormation] = useState<FormationMode>('clusters');
-  const [explosionLevel, setExplosionLevel] = useState<number>(0.3);
+  // 3D Location Engine UI Selection State
   const [expandedCategoryIds, setExpandedCategoryIds] = useState<string[]>([]);
   const [focusedCategoryId, setFocusedCategoryId] = useState<string | null>(null);
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
@@ -241,6 +247,7 @@ export const App: React.FC = () => {
   const [externalWsUrl, setExternalWsUrl] = useState<string>('');
   const [isSorting, setIsSorting] = useState<boolean>(false);
   const [activeToolName, setActiveToolName] = useState<string | null>(null);
+  const [isAutoGeneratingNodes, setIsAutoGeneratingNodes] = useState<boolean>(false);
   const [toolTraces, setToolTraces] = useState<AgentToolTrace[]>([
     {
       id: 'trace-init',
@@ -254,7 +261,7 @@ export const App: React.FC = () => {
   ]);
 
   const [activeSheet, setActiveSheet] = useState<
-    'none' | 'inspector' | 'all-files' | 'categories' | 'new-file' | 'agent-bridge'
+    'none' | 'inspector' | 'all-files' | 'categories' | 'new-file' | 'agent-bridge' | 'cloud-auth'
   >('none');
 
   const [chatInput, setChatInput] = useState<string>('');
@@ -266,7 +273,7 @@ export const App: React.FC = () => {
       role: 'assistant',
       agentName: 'Gemini → Location Engine',
       toolCalled: 'mcp_stream_connected',
-      text: 'Descriptive Location Engine ready. Press Cmd+K (or Ctrl+K) to search all nodes or dispatch MCP tool calls (sort_spheres, highlight_node, query_cluster), or open Connectors to ingest a real local directory via File System Access API.',
+      text: 'Descriptive Location Engine ready. Press Cmd+K (or Ctrl+K) to search all nodes or dispatch MCP tool calls (sort_spheres, highlight_node, query_cluster), or sign in with Firebase to sync your multi-tenant workspace in real time.',
       timestamp: 'Just now',
       suggestedFollowUps: [
         'Sort my Daily Workload flow for today',
@@ -299,14 +306,6 @@ export const App: React.FC = () => {
   const chatScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    localStorage.setItem('reactive_mind_categories_v5', JSON.stringify(categories));
-  }, [categories]);
-
-  useEffect(() => {
-    localStorage.setItem('reactive_mind_files_v5', JSON.stringify(files));
-  }, [files]);
-
-  useEffect(() => {
     localStorage.setItem('reactive_mind_connectors_v5', JSON.stringify(connectors));
   }, [connectors]);
 
@@ -332,7 +331,6 @@ export const App: React.FC = () => {
       setActiveToolName(`${tool}()`);
 
       if (tool === 'sort_spheres') {
-        // Clear any single-node coordinate overrides unless explicit coordinates map was provided
         coordinateOverridesRef.current = params.coordinates ? { ...params.coordinates } : {};
         const nextFormation = params.formation || 'daily-flow';
         setFormation(nextFormation);
@@ -352,7 +350,9 @@ export const App: React.FC = () => {
             querySummary: `Mutated 3D sphere coordinates into "${nextFormation}" structure`,
             scannedCount: files.length,
             matchedCount: files.length,
-            timestamp: cmd.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            timestamp:
+              cmd.timestamp ||
+              new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
           ...prev.slice(0, 7),
         ]);
@@ -360,7 +360,6 @@ export const App: React.FC = () => {
         const targetId = params.nodeId;
         const targetNode = files.find((f) => f.id === targetId) || files[0];
         if (targetNode) {
-          // Mutate coordinate override ref to pull highlighted node to front inspection stage
           coordinateOverridesRef.current = {
             ...coordinateOverridesRef.current,
             [targetNode.id]: [0, 0.85, 4.1],
@@ -383,7 +382,9 @@ export const App: React.FC = () => {
               querySummary: `Highlighted "${targetNode.title}" at front 3D coordinate [0, 0.85, 4.1]`,
               scannedCount: files.length,
               matchedCount: 1,
-              timestamp: cmd.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              timestamp:
+                cmd.timestamp ||
+                new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             },
             ...prev.slice(0, 7),
           ]);
@@ -412,7 +413,6 @@ export const App: React.FC = () => {
           );
         }
 
-        // Arrange matched cluster nodes along a front arc via coordinateOverridesRef
         if (matched.length > 0) {
           const nextCoords: Record<string, [number, number, number]> = {};
           const count = Math.min(matched.length, 10);
@@ -437,7 +437,9 @@ export const App: React.FC = () => {
             querySummary: `Queried cluster and staged ${matched.length} matching 3D spheres`,
             scannedCount: files.length,
             matchedCount: matched.length,
-            timestamp: cmd.timestamp || new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            timestamp:
+              cmd.timestamp ||
+              new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
           ...prev.slice(0, 7),
         ]);
@@ -448,10 +450,17 @@ export const App: React.FC = () => {
         setActiveToolName(null);
       }, 650);
     },
-    [files, agentLabel]
+    [files, agentLabel, setFormation, setExplosionLevel]
   );
 
-  const { sseConnected, wsConnected, clientId, dispatchMCPCommand } = useAgentBridge({
+  const {
+    sseConnected,
+    wsConnected,
+    clientId,
+    dispatchMCPCommand,
+    queryLocationEngine,
+    autoGenerateChildNodes,
+  } = useAgentBridge({
     onCommand: handleIncomingMCPCommand,
     externalWsUrl,
   });
@@ -503,6 +512,13 @@ export const App: React.FC = () => {
     [files, selectedFileId]
   );
 
+  const selectedFileEdges = useMemo(() => {
+    if (!selectedFile) return [];
+    return edges.filter(
+      (e) => e.sourceNodeId === selectedFile.id || e.targetNodeId === selectedFile.id
+    );
+  }, [edges, selectedFile]);
+
   useEffect(() => {
     if (selectedFile) {
       setEditContent(selectedFile.content);
@@ -515,7 +531,6 @@ export const App: React.FC = () => {
   const handleDispatchMCP = useCallback(
     (tool: MCPToolName, params: MCPCommandPayload['params']) => {
       dispatchMCPCommand(tool, params, agentLabel).catch(() => {
-        // Fallback direct execution if offline
         handleIncomingMCPCommand({
           id: `local-${Date.now()}`,
           tool,
@@ -532,9 +547,7 @@ export const App: React.FC = () => {
   };
 
   const handleMarkAllCaughtUp = () => {
-    setFiles((prev) =>
-      prev.map((f) => ({ ...f, workloadPriority: 'caught-up' }))
-    );
+    markAllCaughtUp();
     handleDispatchMCP('sort_spheres', { formation: 'caught-up-smile' });
   };
 
@@ -587,7 +600,7 @@ export const App: React.FC = () => {
     setActiveSheet('inspector');
   };
 
-  // Ingest real parsed directory/files or Gmail API messages into the 3D scene
+  // Ingest real parsed directory/files or Gmail API messages into the 3D scene & persist to Firestore/IndexedDB
   const handleIngestDirectoryAndFiles = (
     connectorId: string,
     category: MindCategory,
@@ -595,19 +608,7 @@ export const App: React.FC = () => {
     sourceLabel: string
   ) => {
     coordinateOverridesRef.current = {};
-    setCategories((prev) => {
-      const exists = prev.some((c) => c.id === category.id);
-      if (exists) {
-        return prev.map((c) => (c.id === category.id ? category : c));
-      }
-      return [...prev, category];
-    });
-
-    setFiles((prev) => {
-      const existingIds = new Set(newNodes.map((n) => n.id));
-      const filtered = prev.filter((f) => !existingIds.has(f.id));
-      return [...newNodes, ...filtered];
-    });
+    upsertCategoriesAndNodes([category], newNodes);
 
     setConnectors((prev) =>
       prev.map((c) =>
@@ -658,19 +659,68 @@ export const App: React.FC = () => {
       prev.map((c) => (c.id === connId ? { ...c, ...updates } : c))
     );
 
-    setCategories((prev) =>
-      prev.map((cat) =>
-        cat.id === targetConn.categoryId
-          ? {
-              ...cat,
-              ...(updates.color ? { color: updates.color } : {}),
-              ...(updates.finish ? { finish: updates.finish } : {}),
-              ...(updates.symbol ? { symbol: updates.symbol } : {}),
-              ...(updates.name ? { name: updates.name } : {}),
-            }
-          : cat
-      )
-    );
+    const targetCat = categories.find((cat) => cat.id === targetConn.categoryId);
+    if (targetCat) {
+      upsertCategory({
+        ...targetCat,
+        ...(updates.color ? { color: updates.color } : {}),
+        ...(updates.finish ? { finish: updates.finish } : {}),
+        ...(updates.symbol ? { symbol: updates.symbol } : {}),
+        ...(updates.name ? { name: updates.name } : {}),
+      });
+    }
+  };
+
+  const handleAutoGenerateCompanionNodes = async (seedNode: MindFileNode) => {
+    if (isAutoGeneratingNodes) return;
+    setIsAutoGeneratingNodes(true);
+    try {
+      const cat = categories.find((c) => c.id === seedNode.categoryId);
+      const specs = await autoGenerateChildNodes(seedNode, cat);
+      if (specs.length === 0) return;
+
+      const createdNodes: MindFileNode[] = [];
+      const createdEdges: MindEdge[] = [];
+
+      specs.forEach((spec, idx) => {
+        const newNodeId = `gen-${Date.now()}-${idx}`;
+        createdNodes.push({
+          id: newNodeId,
+          workspaceId,
+          ownerId: user?.uid || 'local-user',
+          title: spec.title || `Branch ${idx + 1}`,
+          categoryId: seedNode.categoryId,
+          appSymbol: (spec.appSymbol || seedNode.appSymbol || 'N').slice(0, 2).toUpperCase(),
+          appName: spec.appName || seedNode.appName,
+          locationPath: spec.locationPath || seedNode.locationPath,
+          storageDrive: seedNode.storageDrive,
+          fileKind: (spec.fileKind as FileKind) || seedNode.fileKind,
+          sizeLabel: 'Auto-Generated',
+          updatedAt: 'Just now',
+          summary: spec.summary || '',
+          content: spec.content || spec.summary || '',
+          importance: 0.9,
+          workloadPriority: 'today',
+        });
+
+        createdEdges.push({
+          id: `edge-${seedNode.id}-${newNodeId}`,
+          workspaceId,
+          ownerId: user?.uid || 'local-user',
+          sourceNodeId: seedNode.id,
+          targetNodeId: newNodeId,
+          label: spec.edgeLabel || 'Companion node',
+        });
+      });
+
+      await upsertCategoriesAndNodes([], createdNodes, createdEdges);
+      setRetrievedFileIds([seedNode.id, ...createdNodes.map((n) => n.id)]);
+      setExplosionLevel(0.95);
+    } catch (err: any) {
+      setChatError(err?.message || 'Failed to auto-generate companion nodes.');
+    } finally {
+      setIsAutoGeneratingNodes(false);
+    }
   };
 
   const sendMessage = async (textOverride?: string) => {
@@ -696,22 +746,13 @@ export const App: React.FC = () => {
     setActiveToolName('scanning_location_index');
 
     try {
-      const response = await fetch('/api/mindmap/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: promptText,
-          categories,
-          files,
-          history: messages.slice(-5),
-          connectedAgent: agentLabel,
-        }),
+      const data = await queryLocationEngine({
+        message: promptText,
+        categories,
+        files,
+        history: messages.slice(-5),
+        connectedAgent,
       });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Failed to execute Location Engine tool.');
-      }
 
       const action = data.action || 'NONE';
       const returnedFormation = (data.formation as FormationMode) || 'clusters';
@@ -774,6 +815,8 @@ export const App: React.FC = () => {
           categories.find((c) => c.id === data.newNode.categoryId)?.id || categories[0].id;
         const createdFile: MindFileNode = {
           id: `file-${Date.now()}`,
+          workspaceId,
+          ownerId: user?.uid || 'local-user',
           title: data.newNode.title || 'New Saved Item',
           categoryId: validCat,
           appSymbol: (data.newNode.appSymbol || 'N').slice(0, 2).toUpperCase(),
@@ -790,16 +833,17 @@ export const App: React.FC = () => {
           importance: 1.15,
           workloadPriority: 'today',
         };
-        setFiles((prev) => [createdFile, ...prev]);
+        await upsertNode(createdFile);
         setSelectedFileId(createdFile.id);
         setFocusedCategoryId(validCat);
         setExplosionLevel(0.9);
         setActiveSheet('inspector');
       } else if (action === 'UPDATE_CATEGORY_COLOR' && data.categoryColorUpdate) {
         const { categoryId, color } = data.categoryColorUpdate;
-        setCategories((prev) =>
-          prev.map((c) => (c.id === categoryId ? { ...c, color } : c))
-        );
+        const targetCat = categories.find((c) => c.id === categoryId);
+        if (targetCat) {
+          await upsertCategory({ ...targetCat, color });
+        }
       }
 
       const matchedIds = Array.isArray(data.retrievedFileIds) ? data.retrievedFileIds : [];
@@ -843,24 +887,18 @@ export const App: React.FC = () => {
 
   const handleSaveEditedFile = () => {
     if (!selectedFile) return;
-    setFiles((prev) =>
-      prev.map((f) =>
-        f.id === selectedFile.id
-          ? {
-              ...f,
-              content: editContent,
-              summary: editSummary,
-              locationPath: editPath,
-              updatedAt: 'Just now',
-            }
-          : f
-      )
-    );
+    upsertNode({
+      ...selectedFile,
+      content: editContent,
+      summary: editSummary,
+      locationPath: editPath,
+      updatedAt: 'Just now',
+    });
     setIsEditingFile(false);
   };
 
   const handleDeleteFile = (fileId: string) => {
-    setFiles((prev) => prev.filter((f) => f.id !== fileId));
+    deleteNode(fileId);
     if (selectedFileId === fileId) {
       setSelectedFileId(null);
       setActiveSheet('none');
@@ -874,6 +912,8 @@ export const App: React.FC = () => {
     const chosenApp = EVERYDAY_APPS[selectedAppIndex] || EVERYDAY_APPS[0];
     const created: MindFileNode = {
       id: `custom-${Date.now()}`,
+      workspaceId,
+      ownerId: user?.uid || 'local-user',
       title: newFileTitle.trim(),
       categoryId: newFileCategoryId,
       appSymbol: chosenApp.symbol,
@@ -891,7 +931,7 @@ export const App: React.FC = () => {
       workloadPriority: 'today',
     };
 
-    setFiles((prev) => [created, ...prev]);
+    upsertNode(created);
     setSelectedFileId(created.id);
     setFocusedCategoryId(created.categoryId);
     setExpandedCategoryIds((prev) =>
@@ -911,6 +951,8 @@ export const App: React.FC = () => {
     const count = categories.length;
     const nextCat: MindCategory = {
       id: `${id}-${Date.now().toString().slice(-3)}`,
+      workspaceId,
+      ownerId: user?.uid || 'local-user',
       name: newCategoryName.trim(),
       symbol: newCategoryName.trim().charAt(0).toUpperCase(),
       color: newCategoryColor,
@@ -920,7 +962,7 @@ export const App: React.FC = () => {
       orbitAngle: (count * (Math.PI * 2)) / (count + 1),
       elevation: count % 2 === 0 ? 0.65 : -0.65,
     };
-    setCategories((prev) => [...prev, nextCat]);
+    upsertCategory(nextCat);
     setNewCategoryName('');
   };
 
@@ -928,9 +970,10 @@ export const App: React.FC = () => {
     catId: string,
     updates: Partial<Pick<MindCategory, 'color' | 'name' | 'finish' | 'symbol'>>
   ) => {
-    setCategories((prev) =>
-      prev.map((c) => (c.id === catId ? { ...c, ...updates } : c))
-    );
+    const targetCat = categories.find((c) => c.id === catId);
+    if (targetCat) {
+      upsertCategory({ ...targetCat, ...updates });
+    }
     setConnectors((prev) =>
       prev.map((conn) =>
         conn.categoryId === catId
@@ -1079,8 +1122,37 @@ export const App: React.FC = () => {
           </a>
         </nav>
 
-        {/* Zone 3: Quick-Launch (Cmd+K) Trigger + Primary Action */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Zone 3: Multi-Tenant Auth Trigger + Quick-Launch (Cmd+K) + Primary Action */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              setActiveSheet(activeSheet === 'cloud-auth' ? 'none' : 'cloud-auth')
+            }
+            className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-xl border transition-colors whitespace-nowrap shrink-0 ${
+              isCloudSynced
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                : 'bg-slate-100 text-slate-700 border-slate-200/90 hover:bg-slate-200/80'
+            }`}
+            title="Multi-Tenant Workspace Sync & Firebase Authentication"
+          >
+            {isCloudSynced ? (
+              <>
+                <Cloud size={13} className="text-emerald-600" />
+                <span className="hidden sm:inline">
+                  {user?.isAnonymous
+                    ? 'Anon Tenant'
+                    : user?.displayName?.split(' ')[0] || user?.email?.split('@')[0] || 'Cloud Sync'}
+                </span>
+              </>
+            ) : (
+              <>
+                <Database size={13} className="text-slate-500" />
+                <span className="hidden sm:inline">Local IndexedDB</span>
+              </>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -1165,6 +1237,122 @@ export const App: React.FC = () => {
           setCameraPreset('focus');
         }}
       />
+
+      {/* Multi-Tenant Firebase Auth & Workspace Sync Sheet */}
+      {activeSheet === 'cloud-auth' && (
+        <div className="fixed inset-x-0 top-16 z-30 flex justify-center px-4 pointer-events-none">
+          <div className="w-full max-w-xl bg-white/95 backdrop-blur-xl border border-slate-200/90 rounded-2xl p-6 shadow-2xl pointer-events-auto space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <h2 className="font-display text-lg font-bold text-slate-900">
+                    Multi-Tenant Workspace &amp; Cloud Sync
+                  </h2>
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-mono font-bold rounded-md ${
+                      persistenceMode === 'firestore'
+                        ? 'bg-emerald-100 text-emerald-800'
+                        : 'bg-slate-200 text-slate-700'
+                    }`}
+                  >
+                    {persistenceMode === 'firestore' ? 'FIRESTORE LIVE' : 'INDEXEDDB FALLBACK'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Every workspace, category, node, and edge mutation is scoped to your tenant{' '}
+                  <code className="font-mono">ownerId</code> and{' '}
+                  <code className="font-mono">workspaceId</code> via real-time{' '}
+                  <code className="font-mono">onSnapshot</code> subscriptions.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveSheet('none')}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Active Workspace ID:</span>
+                <span className="font-mono font-semibold text-slate-800">{workspaceId}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Tenant Owner UID:</span>
+                <span className="font-mono font-semibold text-slate-800">
+                  {user ? user.uid : 'local-user (Unauthenticated IndexedDB)'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Synced Entities:</span>
+                <span className="font-mono font-semibold text-slate-800">
+                  {categories.length} groups · {files.length} nodes · {edges.length} edges
+                </span>
+              </div>
+            </div>
+
+            {authError && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start justify-between gap-2">
+                <span>{authError}</span>
+                <button
+                  type="button"
+                  onClick={clearAuthError}
+                  className="text-amber-700 hover:text-amber-950 font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {user ? (
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <UserCheck size={16} className="text-emerald-600" />
+                  <div>
+                    <div className="font-bold text-slate-900">
+                      {user.isAnonymous
+                        ? 'Signed in as Anonymous Tenant'
+                        : user.displayName || user.email || 'Authenticated Tenant'}
+                    </div>
+                    <div className="text-slate-500 text-[11px]">
+                      Real-time Firestore sync active for /workspaces/{workspaceId}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-colors"
+                >
+                  <LogOut size={14} />
+                  <span>Sign Out</span>
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={signInGoogle}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition-colors shadow-xs"
+                >
+                  <LogIn size={14} />
+                  <span>Sign in with Google</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={signInAnonymous}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors shadow-xs"
+                >
+                  <UserCheck size={14} />
+                  <span>Anonymous Guest Tenant</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Agent Bridge & Live MCP Protocol Sheet */}
       {activeSheet === 'agent-bridge' && (
@@ -1395,6 +1583,16 @@ export const App: React.FC = () => {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
+                        disabled={isAutoGeneratingNodes}
+                        onClick={() => handleAutoGenerateCompanionNodes(selectedFile)}
+                        className="flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-colors whitespace-nowrap disabled:opacity-50"
+                        title="Auto-generate companion nodes via server endpoint"
+                      >
+                        <GitBranch size={13} />
+                        <span>{isAutoGeneratingNodes ? 'Branching...' : 'Branch Nodes'}</span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => setIsEditingFile(!isEditingFile)}
                         className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
                       >
@@ -1479,13 +1677,7 @@ export const App: React.FC = () => {
                           key={st.id}
                           type="button"
                           onClick={() =>
-                            setFiles((prev) =>
-                              prev.map((f) =>
-                                f.id === selectedFile.id
-                                  ? { ...f, workloadPriority: st.id }
-                                  : f
-                              )
-                            )
+                            upsertNode({ ...selectedFile, workloadPriority: st.id })
                           }
                           className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                             selectedFile.workloadPriority === st.id
@@ -1507,11 +1699,7 @@ export const App: React.FC = () => {
                           key={c.id}
                           type="button"
                           onClick={() =>
-                            setFiles((prev) =>
-                              prev.map((f) =>
-                                f.id === selectedFile.id ? { ...f, categoryId: c.id } : f
-                              )
-                            )
+                            upsertNode({ ...selectedFile, categoryId: c.id })
                           }
                           className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-semibold transition-all whitespace-nowrap ${
                             selectedFile.categoryId === c.id
@@ -1582,6 +1770,34 @@ export const App: React.FC = () => {
                       <div className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed font-mono">
                         {selectedFile.content}
                       </div>
+
+                      {selectedFileEdges.length > 0 && (
+                        <div className="mt-3 pt-3 border-t border-slate-100">
+                          <div className="text-[11px] font-bold text-slate-500 mb-1.5">
+                            Connected Workspace Edges ({selectedFileEdges.length})
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {selectedFileEdges.map((edge) => {
+                              const peerId =
+                                edge.sourceNodeId === selectedFile.id
+                                  ? edge.targetNodeId
+                                  : edge.sourceNodeId;
+                              const peer = files.find((f) => f.id === peerId);
+                              if (!peer) return null;
+                              return (
+                                <button
+                                  key={edge.id}
+                                  type="button"
+                                  onClick={() => handleSelectFile(peer.id)}
+                                  className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-blue-50 text-xs font-semibold text-slate-700 hover:text-blue-700 transition-colors"
+                                >
+                                  {edge.label}: {peer.title} →
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </>
                   )}
                 </>
@@ -1680,7 +1896,7 @@ export const App: React.FC = () => {
                   Customize Group Colors, Imported Directories &amp; 3D Ball Styles
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Every ball is color-coordinated with its group sphere.
+                  Every ball is color-coordinated with its group sphere and synced to your workspace.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -2026,7 +2242,9 @@ export const App: React.FC = () => {
                 />
                 <span>
                   {sseConnected
-                    ? `MCP Ready · ${files.length} Nodes · ${formation}`
+                    ? `MCP Ready · ${files.length} Nodes · ${
+                        isCloudSynced ? `Firestore (${workspaceId})` : 'Local IndexedDB'
+                      }`
                     : `${files.length} Nodes Indexed`}
                 </span>
               </span>

@@ -443,6 +443,83 @@ Always state the exact Descriptive Location in plain, everyday human language (1
     }
   });
 
+  // 7. Server-Side Node Auto-Generation Endpoint (isolates AI keys from client)
+  app.post('/api/mindmap/autogenerate', async (req, res) => {
+    try {
+      const { seedNode, category } = req.body || {};
+      if (!seedNode || !seedNode.title) {
+        res.status(400).json({ error: 'seedNode is required for auto-generation.' });
+        return;
+      }
+
+      const apiKey = process.env.GEMINI_API_KEY;
+      if (!apiKey) {
+        res.status(500).json({ error: 'GEMINI_API_KEY is not configured on the server.' });
+        return;
+      }
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: { 'User-Agent': 'aistudio-build' },
+        },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-3.8-flash',
+        contents: `Generate 2 actionable companion mind-map nodes that branch directly off this node:
+Title: "${seedNode.title}"
+Category: "${category?.name || seedNode.categoryId}"
+Location: "${seedNode.locationPath}"
+Summary: "${seedNode.summary}"
+Content: "${seedNode.content}"`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              nodes: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    title: { type: Type.STRING },
+                    appSymbol: { type: Type.STRING },
+                    appName: { type: Type.STRING },
+                    locationPath: { type: Type.STRING },
+                    fileKind: { type: Type.STRING },
+                    summary: { type: Type.STRING },
+                    content: { type: Type.STRING },
+                    edgeLabel: { type: Type.STRING },
+                  },
+                  required: [
+                    'title',
+                    'appSymbol',
+                    'appName',
+                    'locationPath',
+                    'fileKind',
+                    'summary',
+                    'content',
+                    'edgeLabel',
+                  ],
+                },
+              },
+            },
+            required: ['nodes'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text || '{"nodes":[]}');
+      res.json(parsed);
+    } catch (err: any) {
+      console.error('Auto-generate endpoint error:', err);
+      res.status(500).json({
+        error: err?.message || 'Failed to auto-generate child nodes.',
+      });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
       server: { middlewareMode: true },

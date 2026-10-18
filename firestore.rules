@@ -1,0 +1,240 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isWorkspaceOwner(workspaceId) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/workspaces/$(workspaceId)) &&
+        get(/databases/$(database)/documents/workspaces/$(workspaceId)).data.ownerId == request.auth.uid;
+    }
+
+    // Validation Blueprint: Workspace
+    function isValidWorkspace(data) {
+      return data.keys().hasAll(['name', 'ownerId', 'formation', 'explosionLevel', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['name', 'ownerId', 'formation', 'explosionLevel', 'createdAt', 'updatedAt']) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId == request.auth.uid &&
+        data.formation is string && data.formation.size() <= 32 &&
+        (data.formation == 'clusters' || data.formation == 'daily-flow' || data.formation == 'app-grid' || data.formation == 'kaleidoscope' || data.formation == 'caught-up-smile') &&
+        (data.explosionLevel is int || data.explosionLevel is float) &&
+        data.explosionLevel >= 0 && data.explosionLevel <= 1 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MindCategory
+    function isValidMindCategory(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'ownerId', 'name', 'symbol', 'color', 'description',
+          'finish', 'orbitRadius', 'orbitAngle', 'elevation', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'ownerId', 'name', 'symbol', 'color', 'description',
+          'finish', 'orbitRadius', 'orbitAngle', 'elevation', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 128 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.workspaceId == workspaceId &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId == request.auth.uid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.symbol is string && data.symbol.size() >= 1 && data.symbol.size() <= 4 &&
+        data.color is string && data.color.size() >= 4 && data.color.size() <= 16 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.finish is string && data.finish.size() <= 16 &&
+        (data.finish == 'glass' || data.finish == 'pearl' || data.finish == 'metal' || data.finish == 'matte') &&
+        (data.orbitRadius is int || data.orbitRadius is float) &&
+        (data.orbitAngle is int || data.orbitAngle is float) &&
+        (data.elevation is int || data.elevation is float) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MindNode
+    function isValidMindNode(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'ownerId', 'title', 'categoryId', 'appSymbol', 'appName',
+          'locationPath', 'storageDrive', 'fileKind', 'sizeLabel', 'updatedAtLabel',
+          'summary', 'content', 'importance', 'workloadPriority', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'ownerId', 'title', 'categoryId', 'appSymbol', 'appName',
+          'locationPath', 'storageDrive', 'fileKind', 'sizeLabel', 'updatedAtLabel',
+          'summary', 'content', 'importance', 'workloadPriority', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 128 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.workspaceId == workspaceId &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId == request.auth.uid &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.categoryId is string && data.categoryId.size() >= 1 && data.categoryId.size() <= 128 && data.categoryId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.appSymbol is string && data.appSymbol.size() >= 1 && data.appSymbol.size() <= 4 &&
+        data.appName is string && data.appName.size() >= 1 && data.appName.size() <= 80 &&
+        data.locationPath is string && data.locationPath.size() >= 1 && data.locationPath.size() <= 300 &&
+        data.storageDrive is string && data.storageDrive.size() >= 1 && data.storageDrive.size() <= 120 &&
+        data.fileKind is string && data.fileKind.size() <= 24 &&
+        (data.fileKind == 'email' || data.fileKind == 'document' || data.fileKind == 'photo' || data.fileKind == 'sheet' || data.fileKind == 'note' || data.fileKind == 'video' || data.fileKind == 'folder' || data.fileKind == 'chat') &&
+        data.sizeLabel is string && data.sizeLabel.size() <= 64 &&
+        data.updatedAtLabel is string && data.updatedAtLabel.size() <= 64 &&
+        data.summary is string && data.summary.size() <= 600 &&
+        data.content is string && data.content.size() <= 5000 &&
+        (data.importance is int || data.importance is float) &&
+        data.workloadPriority is string && data.workloadPriority.size() <= 24 &&
+        (data.workloadPriority == 'urgent' || data.workloadPriority == 'today' || data.workloadPriority == 'caught-up') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: MindEdge
+    function isValidMindEdge(data, workspaceId) {
+      return data.keys().hasAll([
+          'workspaceId', 'ownerId', 'sourceNodeId', 'targetNodeId', 'label', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'workspaceId', 'ownerId', 'sourceNodeId', 'targetNodeId', 'label', 'createdAt', 'updatedAt'
+        ]) &&
+        data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 128 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.workspaceId == workspaceId &&
+        data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.ownerId == request.auth.uid &&
+        data.sourceNodeId is string && data.sourceNodeId.size() >= 1 && data.sourceNodeId.size() <= 128 && data.sourceNodeId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.targetNodeId is string && data.targetNodeId.size() >= 1 && data.targetNodeId.size() <= 128 && data.targetNodeId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.label is string && data.label.size() <= 120 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // Top-level Workspaces Collection
+    match /workspaces/{workspaceId} {
+      allow get: if isSignedIn() && isValidId(workspaceId) && (resource == null || existing().ownerId == request.auth.uid);
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(workspaceId) &&
+        isValidWorkspace(incoming()) &&
+        existing().ownerId == request.auth.uid &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'formation', 'explosionLevel', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(workspaceId) && existing().ownerId == request.auth.uid;
+
+      // Subcollection: Categories
+      match /categories/{categoryId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(categoryId) && (resource == null || existing().ownerId == request.auth.uid) && isWorkspaceOwner(workspaceId);
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidId(categoryId) &&
+          isValidMindCategory(incoming(), workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceOwner(workspaceId);
+
+        allow update: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidId(categoryId) &&
+          isValidMindCategory(incoming(), workspaceId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'symbol', 'color', 'description', 'finish', 'orbitRadius', 'orbitAngle', 'elevation', 'updatedAt'
+          ]) &&
+          isWorkspaceOwner(workspaceId);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(categoryId) && existing().ownerId == request.auth.uid && isWorkspaceOwner(workspaceId);
+      }
+
+      // Subcollection: Nodes
+      match /nodes/{nodeId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(nodeId) && (resource == null || existing().ownerId == request.auth.uid) && isWorkspaceOwner(workspaceId);
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidId(nodeId) &&
+          isValidMindNode(incoming(), workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceOwner(workspaceId);
+
+        allow update: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidId(nodeId) &&
+          isValidMindNode(incoming(), workspaceId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'categoryId', 'appSymbol', 'appName', 'locationPath', 'storageDrive',
+            'fileKind', 'sizeLabel', 'updatedAtLabel', 'summary', 'content', 'importance', 'workloadPriority', 'updatedAt'
+          ]) &&
+          isWorkspaceOwner(workspaceId);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(nodeId) && existing().ownerId == request.auth.uid && isWorkspaceOwner(workspaceId);
+      }
+
+      // Subcollection: Edges
+      match /edges/{edgeId} {
+        allow get: if isSignedIn() && isValidId(workspaceId) && isValidId(edgeId) && (resource == null || existing().ownerId == request.auth.uid) && isWorkspaceOwner(workspaceId);
+        allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+        allow create: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidId(edgeId) &&
+          isValidMindEdge(incoming(), workspaceId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          isWorkspaceOwner(workspaceId);
+
+        allow update: if isSignedIn() &&
+          isValidId(workspaceId) &&
+          isValidId(edgeId) &&
+          isValidMindEdge(incoming(), workspaceId) &&
+          existing().ownerId == request.auth.uid &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().workspaceId == existing().workspaceId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['sourceNodeId', 'targetNodeId', 'label', 'updatedAt']) &&
+          isWorkspaceOwner(workspaceId);
+
+        allow delete: if isSignedIn() && isValidId(workspaceId) && isValidId(edgeId) && existing().ownerId == request.auth.uid && isWorkspaceOwner(workspaceId);
+      }
+    }
+  }
+}
