@@ -34,11 +34,13 @@ import {
   FormationMode,
   MaterialFinish,
   WorkspaceMetadata,
+  PlanTier,
 } from '../types';
 import { INITIAL_CATEGORIES, INITIAL_FILES } from '../data/initialData';
 
-const IDB_NAME = 'reactive_mind_idb_v2';
+const IDB_NAME = 'reactive_mind_idb_v3';
 const IDB_STORE = 'workspaces';
+const PLAN_TIER_STORAGE_KEY = 'reactive_mind_plan_tier_v1';
 
 interface LocalWorkspaceSnapshot {
   id: string;
@@ -84,14 +86,21 @@ function normalizeLoadedCategories(rawCategories: MindCategory[]): MindCategory[
     });
   }
 
-  // Ensure all 4 core clusters (Work, Personal, Skills, Storage) exist
-  for (const coreCat of INITIAL_CATEGORIES) {
-    if (!byId.has(coreCat.id)) {
-      byId.set(coreCat.id, { ...coreCat });
-    }
-  }
-
   return Array.from(byId.values());
+}
+
+function buildOptionalLinkFields(node: MindFileNode): Record<string, string> {
+  const extra: Record<string, string> = {};
+  if (node.primaryUrl && node.primaryUrl.trim()) {
+    extra.primaryUrl = node.primaryUrl.trim().slice(0, 1000);
+  }
+  if (node.proofUrl && node.proofUrl.trim()) {
+    extra.proofUrl = node.proofUrl.trim().slice(0, 1000);
+  }
+  if (node.proofLabel && node.proofLabel.trim()) {
+    extra.proofLabel = node.proofLabel.trim().slice(0, 80);
+  }
+  return extra;
 }
 
 function openLocalDatabase(): Promise<IDBDatabase> {
@@ -144,34 +153,28 @@ async function saveLocalWorkspace(snapshot: LocalWorkspaceSnapshot): Promise<voi
 
 const INITIAL_EDGES: MindEdge[] = [
   {
-    id: 'edge-q3-budget-board-deck',
+    id: 'edge-hawaii-flight-hotel',
     workspaceId: 'local-default',
     ownerId: 'local-user',
-    sourceNodeId: 'work-q3-budget',
-    targetNodeId: 'work-board-deck',
-    label: 'Feeds Q3 financial metrics',
+    sourceNodeId: 'hawaii-flight-boarding',
+    targetNodeId: 'hawaii-hotel-checkin',
+    label: 'Honolulu Arrival Check-In',
   },
   {
-    id: 'edge-launch-email-board-deck',
+    id: 'edge-tax-irs-w2',
     workspaceId: 'local-default',
     ownerId: 'local-user',
-    sourceNodeId: 'work-launch-email',
-    targetNodeId: 'work-board-deck',
-    label: 'Executive launch sign-off',
-  },
-  {
-    id: 'edge-threejs-ui-patterns',
-    workspaceId: 'local-default',
-    ownerId: 'local-user',
-    sourceNodeId: 'skill-threejs',
-    targetNodeId: 'skill-ui-patterns',
-    label: 'Spatial shader architecture',
+    sourceNodeId: 'tax-irs-account',
+    targetNodeId: 'tax-drive-w2',
+    label: 'Supporting W-2 Forms',
   },
 ];
 
 export interface UseMindMapStoreResult {
   user: User | null;
   authReady: boolean;
+  planTier: PlanTier;
+  setPlanTier: (tier: PlanTier) => void;
   isCloudSynced: boolean;
   persistenceMode: 'firestore' | 'indexeddb';
   workspaceId: string;
@@ -187,6 +190,7 @@ export interface UseMindMapStoreResult {
   setExplosionLevel: (level: number | ((prev: number) => number)) => void;
   setWorkspaceName: (name: string) => void;
   upsertCategory: (category: MindCategory) => Promise<void>;
+  deleteCategory: (categoryId: string) => Promise<void>;
   upsertNode: (node: MindFileNode) => Promise<void>;
   deleteNode: (nodeId: string) => Promise<void>;
   markAllCaughtUp: () => Promise<void>;
@@ -199,22 +203,43 @@ export interface UseMindMapStoreResult {
   updateCategoryFinish: (catId: string, finish: MaterialFinish) => Promise<void>;
   upsertEdge: (edge: Omit<MindEdge, 'workspaceId' | 'ownerId'>) => Promise<void>;
   deleteEdge: (edgeId: string) => Promise<void>;
+  exportWorkspaceJson: () => string;
+  importWorkspaceJson: (rawJson: string) => { ok: boolean; error?: string; count?: number };
+  resetToSandboxDefaults: () => void;
   signInGoogle: () => Promise<void>;
   signInAnonymous: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
 export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreResult {
+  const [planTier, setPlanTierState] = useState<PlanTier>(() => {
+    try {
+      const saved = localStorage.getItem(PLAN_TIER_STORAGE_KEY);
+      return saved === 'paid' ? 'paid' : 'free';
+    } catch {
+      return 'free';
+    }
+  });
+
+  const setPlanTier = useCallback((tier: PlanTier) => {
+    setPlanTierState(tier);
+    try {
+      localStorage.setItem(PLAN_TIER_STORAGE_KEY, tier);
+    } catch {
+      // ignore storage quota errors
+    }
+  }, []);
+
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(!isFirebaseConfigured || !auth);
   const [authError, setAuthError] = useState<string | null>(null);
 
-  const [workspaceName, setWorkspaceNameState] = useState<string>('Reactive Mind Workspace');
+  const [workspaceName, setWorkspaceNameState] = useState<string>('Reactive Mind Home');
   const [categories, setCategories] = useState<MindCategory[]>(INITIAL_CATEGORIES);
   const [files, setFiles] = useState<MindFileNode[]>(INITIAL_FILES);
   const [edges, setEdges] = useState<MindEdge[]>(INITIAL_EDGES);
   const [formation, setFormationState] = useState<FormationMode>('clusters');
-  const [explosionLevel, setExplosionLevelState] = useState<number>(0.3);
+  const [explosionLevel, setExplosionLevelState] = useState<number>(0.32);
 
   const existingCategoryIdsRef = useRef<Set<string>>(new Set());
   const existingNodeIdsRef = useRef<Set<string>>(new Set());
@@ -222,12 +247,13 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
   const isSeedingRef = useRef<boolean>(false);
 
   const activeWorkspaceId = sanitizeId(
-    requestedWorkspaceId || (user ? `ws-${user.uid}` : 'local-default')
+    requestedWorkspaceId || (planTier === 'paid' && user ? `ws-${user.uid}` : 'local-default')
   );
-  const isCloudSynced = Boolean(isFirebaseConfigured && db && user);
+  // Strict Freemium Unit Economics Gate: Free Tier is 100% client-side (zero Firestore server cost)
+  const isCloudSynced = Boolean(planTier === 'paid' && isFirebaseConfigured && db && user);
   const persistenceMode: 'firestore' | 'indexeddb' = isCloudSynced ? 'firestore' : 'indexeddb';
 
-  // 1. Track Firebase Auth state
+  // 1. Track Firebase Auth state (passive listener when configured)
   useEffect(() => {
     if (!auth) {
       setAuthReady(true);
@@ -247,7 +273,7 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
     return () => unsubscribe();
   }, []);
 
-  // 2. Load from IndexedDB when unauthenticated or offline
+  // 2. Load from IndexedDB when in Free Tier (local-first) or unauthenticated
   useEffect(() => {
     if (!authReady || isCloudSynced) return;
     let cancelled = false;
@@ -261,7 +287,7 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
       if (Array.isArray(snapshot.categories) && snapshot.categories.length > 0) {
         setCategories(normalizeLoadedCategories(snapshot.categories));
       }
-      if (Array.isArray(snapshot.nodes) && snapshot.nodes.length > 0) {
+      if (Array.isArray(snapshot.nodes)) {
         setFiles(snapshot.nodes);
       }
       if (Array.isArray(snapshot.edges)) {
@@ -273,7 +299,7 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
     };
   }, [authReady, isCloudSynced, activeWorkspaceId]);
 
-  // 3. Persist local changes to IndexedDB when unauthenticated
+  // 3. Persist local changes to IndexedDB when local-first (Free Tier)
   useEffect(() => {
     if (!authReady || isCloudSynced) return;
     saveLocalWorkspace({
@@ -298,7 +324,7 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
     edges,
   ]);
 
-  // 4. Real-time Firestore subscriptions when authenticated
+  // 4. Real-time Firestore subscriptions ONLY when Paid Tier is active & authenticated
   useEffect(() => {
     if (!authReady || !isCloudSynced || !db || !user) return;
 
@@ -306,7 +332,6 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
     const wsPath = `workspaces/${activeWorkspaceId}`;
     const wsRef = doc(db, 'workspaces', activeWorkspaceId);
 
-    // Subscribe to workspace metadata document and seed if missing
     const unsubWorkspace = onSnapshot(
       wsRef,
       async (snapshot) => {
@@ -314,9 +339,8 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
           if (isSeedingRef.current) return;
           isSeedingRef.current = true;
           try {
-            // 1. Create parent Workspace document first so Master Gate exists() passes
             await setDoc(wsRef, {
-              name: clampString(workspaceName, 120, 'Reactive Mind Workspace'),
+              name: clampString(workspaceName, 120, 'Reactive Mind Home'),
               ownerId: uid,
               formation,
               explosionLevel: Math.max(0, Math.min(1, explosionLevel)),
@@ -324,7 +348,6 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
               updatedAt: serverTimestamp(),
             });
 
-            // 2. Seed initial categories, nodes, and edges in a batch
             const batch = writeBatch(db);
             for (const cat of normalizeLoadedCategories(categories)) {
               const catId = sanitizeId(cat.id);
@@ -332,12 +355,12 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
               batch.set(catRef, {
                 workspaceId: activeWorkspaceId,
                 ownerId: uid,
-                name: clampString(cat.name, 80, 'Group'),
-                symbol: clampString(cat.symbol, 4, 'G'),
+                name: clampString(cat.name, 80, 'Sphere'),
+                symbol: clampString(cat.symbol, 4, 'S'),
                 color: clampString(cat.color, 16, '#EC4899'),
                 description: clampString(cat.description, 300, ''),
                 finish: cat.finish || 'pearl',
-                orbitRadius: Number(cat.orbitRadius) || 3.4,
+                orbitRadius: Number(cat.orbitRadius) || 4.7,
                 orbitAngle: Number(cat.orbitAngle) || 0,
                 elevation: Number(cat.elevation) || 0,
                 createdAt: serverTimestamp(),
@@ -351,19 +374,20 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
               batch.set(nodeRef, {
                 workspaceId: activeWorkspaceId,
                 ownerId: uid,
-                title: clampString(node.title, 160, 'Untitled Item'),
+                title: clampString(node.title, 160, 'Untitled Link'),
                 categoryId: sanitizeId(node.categoryId),
-                appSymbol: clampString(node.appSymbol, 4, 'F'),
-                appName: clampString(node.appName, 80, 'Workspace'),
-                locationPath: clampString(node.locationPath, 300, '/Workspace'),
-                storageDrive: clampString(node.storageDrive, 120, 'Cloud Workspace'),
-                fileKind: node.fileKind || 'document',
-                sizeLabel: clampString(node.sizeLabel, 64, '1 KB'),
+                appSymbol: clampString(node.appSymbol, 4, 'L'),
+                appName: clampString(node.appName, 80, 'Web Link'),
+                locationPath: clampString(node.locationPath, 300, 'Live Link'),
+                storageDrive: clampString(node.storageDrive, 120, 'Cloud Sync'),
+                fileKind: node.fileKind || 'note',
+                sizeLabel: clampString(node.sizeLabel, 64, 'Web Link'),
                 updatedAtLabel: clampString(node.updatedAt, 64, 'Just now'),
                 summary: clampString(node.summary, 600, ''),
                 content: clampString(node.content, 5000, ''),
-                importance: Number(node.importance) || 0.75,
+                importance: Number(node.importance) || 1.0,
                 workloadPriority: node.workloadPriority || 'today',
+                ...buildOptionalLinkFields(node),
                 createdAt: serverTimestamp(),
                 updatedAt: serverTimestamp(),
               });
@@ -404,7 +428,6 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
       }
     );
 
-    // Subscribe to categories subcollection
     const categoriesPath = `workspaces/${activeWorkspaceId}/categories`;
     const categoriesQuery = query(
       collection(db, 'workspaces', activeWorkspaceId, 'categories'),
@@ -428,7 +451,7 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
             color: d.color,
             description: d.description || '',
             finish: (d.finish as MaterialFinish) || 'pearl',
-            orbitRadius: Number(d.orbitRadius) || 3.4,
+            orbitRadius: Number(d.orbitRadius) || 4.7,
             orbitAngle: Number(d.orbitAngle) || 0,
             elevation: Number(d.elevation) || 0,
           });
@@ -443,7 +466,6 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
       }
     );
 
-    // Subscribe to nodes subcollection
     const nodesPath = `workspaces/${activeWorkspaceId}/nodes`;
     const nodesQuery = query(
       collection(db, 'workspaces', activeWorkspaceId, 'nodes'),
@@ -473,21 +495,21 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
             updatedAt: d.updatedAtLabel || 'Synced',
             summary: d.summary,
             content: d.content,
-            importance: Number(d.importance) || 0.75,
+            importance: Number(d.importance) || 1.0,
             workloadPriority: d.workloadPriority || 'today',
+            primaryUrl: d.primaryUrl || undefined,
+            proofUrl: d.proofUrl || undefined,
+            proofLabel: d.proofLabel || undefined,
           });
         });
         existingNodeIdsRef.current = loadedIds;
-        if (loadedNodes.length > 0) {
-          setFiles(loadedNodes);
-        }
+        setFiles(loadedNodes);
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, nodesPath);
       }
     );
 
-    // Subscribe to edges subcollection
     const edgesPath = `workspaces/${activeWorkspaceId}/edges`;
     const edgesQuery = query(
       collection(db, 'workspaces', activeWorkspaceId, 'edges'),
@@ -567,7 +589,7 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
 
   const setWorkspaceName = useCallback(
     (name: string) => {
-      const cleaned = clampString(name, 120, 'Reactive Mind Workspace');
+      const cleaned = clampString(name, 120, 'Reactive Mind Home');
       setWorkspaceNameState(cleaned);
       persistWorkspacePatch({ name: cleaned });
     },
@@ -595,12 +617,12 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
       const ref = doc(db, 'workspaces', activeWorkspaceId, 'categories', catId);
 
       const baseFields = {
-        name: clampString(cat.name, 80, 'Group'),
-        symbol: clampString(cat.symbol, 4, 'G'),
-        color: clampString(cat.color, 16, '#3B82F6'),
+        name: clampString(cat.name, 80, 'Sphere'),
+        symbol: clampString(cat.symbol, 4, 'S'),
+        color: clampString(cat.color, 16, '#06B6D4'),
         description: clampString(cat.description, 300, ''),
         finish: cat.finish || 'pearl',
-        orbitRadius: Number(cat.orbitRadius) || 3.4,
+        orbitRadius: Number(cat.orbitRadius) || 4.7,
         orbitAngle: Number(cat.orbitAngle) || 0,
         elevation: Number(cat.elevation) || 0,
         updatedAt: serverTimestamp(),
@@ -623,6 +645,38 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
       }
     },
     [isCloudSynced, activeWorkspaceId, user]
+  );
+
+  // Ephemeral Life Cluster Deletion ("Add It, Use It, Delete It")
+  const deleteCategory = useCallback(
+    async (categoryId: string) => {
+      const cleanId = sanitizeId(categoryId);
+      const childIds = files.filter((f) => f.categoryId === cleanId).map((f) => f.id);
+
+      setCategories((prev) => prev.filter((c) => c.id !== cleanId));
+      setFiles((prev) => prev.filter((f) => f.categoryId !== cleanId));
+      if (childIds.length > 0) {
+        setEdges((prev) =>
+          prev.filter(
+            (e) => !childIds.includes(e.sourceNodeId) && !childIds.includes(e.targetNodeId)
+          )
+        );
+      }
+
+      if (!isCloudSynced || !db || !user) return;
+      const catPath = `workspaces/${activeWorkspaceId}/categories/${cleanId}`;
+      try {
+        await deleteDoc(doc(db, 'workspaces', activeWorkspaceId, 'categories', cleanId));
+        existingCategoryIdsRef.current.delete(cleanId);
+        for (const nodeId of childIds) {
+          await deleteDoc(doc(db, 'workspaces', activeWorkspaceId, 'nodes', sanitizeId(nodeId)));
+          existingNodeIdsRef.current.delete(sanitizeId(nodeId));
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, catPath);
+      }
+    },
+    [files, isCloudSynced, activeWorkspaceId, user]
   );
 
   const upsertNode = useCallback(
@@ -648,19 +702,20 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
       const ref = doc(db, 'workspaces', activeWorkspaceId, 'nodes', nodeId);
 
       const mutableFields = {
-        title: clampString(node.title, 160, 'Untitled Item'),
+        title: clampString(node.title, 160, 'Untitled Link'),
         categoryId: sanitizeId(node.categoryId),
-        appSymbol: clampString(node.appSymbol, 4, 'F'),
-        appName: clampString(node.appName, 80, 'Workspace'),
-        locationPath: clampString(node.locationPath, 300, '/Workspace'),
-        storageDrive: clampString(node.storageDrive, 120, 'Cloud Workspace'),
-        fileKind: node.fileKind || 'document',
-        sizeLabel: clampString(node.sizeLabel, 64, '1 KB'),
+        appSymbol: clampString(node.appSymbol, 4, 'L'),
+        appName: clampString(node.appName, 80, 'Web Link'),
+        locationPath: clampString(node.locationPath, 300, 'Live Link'),
+        storageDrive: clampString(node.storageDrive, 120, 'Live Link'),
+        fileKind: node.fileKind || 'note',
+        sizeLabel: clampString(node.sizeLabel, 64, 'Web Link'),
         updatedAtLabel: clampString(node.updatedAt, 64, 'Just now'),
         summary: clampString(node.summary, 600, ''),
         content: clampString(node.content, 5000, ''),
-        importance: Number(node.importance) || 0.75,
+        importance: Number(node.importance) || 1.0,
         workloadPriority: node.workloadPriority || 'today',
+        ...buildOptionalLinkFields(node),
         updatedAt: serverTimestamp(),
       };
 
@@ -848,7 +903,56 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
     }
   }, [files, isCloudSynced, user, upsertNode]);
 
-  // 7. Authentication actions
+  // 7. Free Tier Manual JSON Export / Import Backup (100% Client-Side, Zero Server Cost)
+  const exportWorkspaceJson = useCallback(() => {
+    const payload = {
+      schema: 'reactive-mind-backup-v1',
+      exportedAt: new Date().toISOString(),
+      workspaceName,
+      formation,
+      explosionLevel,
+      categories,
+      nodes: files,
+      edges,
+    };
+    return JSON.stringify(payload, null, 2);
+  }, [workspaceName, formation, explosionLevel, categories, files, edges]);
+
+  const importWorkspaceJson = useCallback(
+    (rawJson: string): { ok: boolean; error?: string; count?: number } => {
+      try {
+        const parsed = JSON.parse(rawJson);
+        if (!parsed || !Array.isArray(parsed.categories) || !Array.isArray(parsed.nodes)) {
+          return { ok: false, error: 'Backup file must contain categories and nodes arrays.' };
+        }
+        const safeCats = normalizeLoadedCategories(parsed.categories);
+        const safeNodes = parsed.nodes.filter((n: any) => n && n.id && n.title && n.categoryId);
+        const safeEdges = Array.isArray(parsed.edges) ? parsed.edges : [];
+
+        if (parsed.workspaceName) setWorkspaceNameState(String(parsed.workspaceName));
+        if (parsed.formation) setFormationState(parsed.formation);
+        if (typeof parsed.explosionLevel === 'number') setExplosionLevelState(parsed.explosionLevel);
+        setCategories(safeCats);
+        setFiles(safeNodes);
+        setEdges(safeEdges);
+
+        return { ok: true, count: safeNodes.length };
+      } catch (err: any) {
+        return { ok: false, error: err?.message || 'Invalid JSON backup file.' };
+      }
+    },
+    []
+  );
+
+  const resetToSandboxDefaults = useCallback(() => {
+    setCategories(INITIAL_CATEGORIES);
+    setFiles(INITIAL_FILES);
+    setEdges(INITIAL_EDGES);
+    setFormationState('clusters');
+    setExplosionLevelState(0.32);
+  }, []);
+
+  // 8. Authentication actions (Paid Tier Cloud Sync)
   const signInGoogle = useCallback(async () => {
     setAuthError(null);
     try {
@@ -867,7 +971,7 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
       const message = err instanceof Error ? err.message : String(err);
       if (message.includes('auth/operation-not-allowed') || message.includes('admin-restricted-operation')) {
         setAuthError(
-          'Anonymous sign-in is currently disabled in your Firebase project. Enable Anonymous Auth in the Firebase Console (Authentication -> Sign-in method -> Anonymous), or sign in with Google.'
+          'Anonymous sign-in is disabled in Firebase. Use Google Sign-In or stay in Free Local Tier.'
         );
       } else {
         setAuthError(message);
@@ -890,6 +994,8 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
   return {
     user,
     authReady,
+    planTier,
+    setPlanTier,
     isCloudSynced,
     persistenceMode,
     workspaceId: activeWorkspaceId,
@@ -905,6 +1011,7 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
     setExplosionLevel,
     setWorkspaceName,
     upsertCategory,
+    deleteCategory,
     upsertNode,
     deleteNode,
     markAllCaughtUp,
@@ -913,6 +1020,9 @@ export function useMindMapStore(requestedWorkspaceId?: string): UseMindMapStoreR
     updateCategoryFinish,
     upsertEdge,
     deleteEdge,
+    exportWorkspaceJson,
+    importWorkspaceJson,
+    resetToSandboxDefaults,
     signInGoogle,
     signInAnonymous,
     logout,

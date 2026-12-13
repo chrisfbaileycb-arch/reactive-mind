@@ -5,8 +5,10 @@
 
 export type MaterialFinish = 'glass' | 'pearl' | 'metal' | 'matte';
 
+export type PlanTier = 'free' | 'paid';
+
 export type FormationMode =
-  | 'clusters'        // Grouped by Work, Personal, Skills, Storage, and Connected Directories
+  | 'clusters'        // Grouped by Life Clusters (Hawaii Trip, Grocery Run, Tax Docs, Work, Personal)
   | 'daily-flow'      // Sorted along a Today's Workload Priority Arc
   | 'app-grid'        // Organized into clean columns by App Emblem
   | 'kaleidoscope'    // Balanced symmetrical color mandala when organized
@@ -37,7 +39,15 @@ export interface MindCategory {
   orbitAngle: number;
   elevation: number;
   isConnectorGroup?: boolean;
-  connectorType?: 'local-folder' | 'gmail' | 'discord' | 'whatsapp' | 'email-archive' | 'cloud-mount';
+  connectorType?:
+    | 'local-folder'
+    | 'gmail'
+    | 'outlook'
+    | 'google-drive'
+    | 'discord'
+    | 'whatsapp'
+    | 'email-archive'
+    | 'cloud-mount';
 }
 
 export type FileKind = 'email' | 'document' | 'photo' | 'sheet' | 'note' | 'video' | 'folder' | 'chat';
@@ -68,6 +78,14 @@ export interface MindFileNode {
   content: string;
   importance: number;
   workloadPriority: 'urgent' | 'today' | 'caught-up';
+  /** Primary deterministic launch target (canonical web URL / deep link, zero credential storage) */
+  primaryUrl?: string;
+  /** Optional secondary link for confirmation email, receipt, or supporting document */
+  proofUrl?: string;
+  /** Label for the optional secondary proof/receipt action */
+  proofLabel?: string;
+  /** Marks a manually added local web bookmark */
+  isLocalBookmark?: boolean;
   metadata?: RealFileMetadata;
   coordinateOverride?: [number, number, number];
 }
@@ -86,7 +104,14 @@ export interface MindEdge {
 export interface StorageConnectorConfig {
   id: string;
   name: string;
-  provider: 'local-folder' | 'gmail' | 'discord' | 'whatsapp' | 'email-vault';
+  provider:
+    | 'local-folder'
+    | 'gmail'
+    | 'outlook'
+    | 'google-drive'
+    | 'discord'
+    | 'whatsapp'
+    | 'email-vault';
   symbol: string;
   color: string;
   finish: MaterialFinish;
@@ -95,6 +120,21 @@ export interface StorageConnectorConfig {
   accountOrPathLabel: string;
   itemCount: number;
   lastSynced: string;
+  requiresPaidTier?: boolean;
+}
+
+export interface ShareCapturePayload {
+  title: string;
+  text: string;
+  url: string;
+}
+
+export interface MrReactiveProgress {
+  dismissed: boolean;
+  completedQuickWin: boolean;
+  completedDemo: boolean;
+  lastCheckpoint: 'welcome' | 'quick-win' | 'micro-demo' | 'backup-or-sync';
+  lastVisitedAt: string;
 }
 
 export interface GmailOAuthConfig {

@@ -3,33 +3,36 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useRef } from 'react';
 import {
   X,
   HardDrive,
   FolderOpen,
   Mail,
-  KeyRound,
-  AlertCircle,
+  Lock,
   CheckCircle2,
   Upload,
-  RefreshCw,
+  Download,
   ExternalLink,
   MessageSquare,
+  Cloud,
+  Sparkles,
+  Link2,
+  Plus,
+  AlertCircle,
 } from 'lucide-react';
 import {
   MindCategory,
   MindFileNode,
   MaterialFinish,
   StorageConnectorConfig,
+  PlanTier,
 } from '../types';
 import {
   ParsedDirectoryEntry,
   mapDirectoryEntriesToSceneNodes,
-  formatFileSize,
+  parseUrlToQuickNode,
 } from '../data/initialData';
-
-const GMAIL_READONLY_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
 
 const PRESET_COLORS = [
   '#06B6D4',
@@ -52,6 +55,7 @@ const FINISH_OPTIONS: { value: MaterialFinish; label: string }[] = [
 interface ConnectorsModalProps {
   isOpen: boolean;
   onClose: () => void;
+  planTier: PlanTier;
   categories: MindCategory[];
   connectors: StorageConnectorConfig[];
   onIngestDirectoryAndFiles: (
@@ -60,11 +64,15 @@ interface ConnectorsModalProps {
     nodes: MindFileNode[],
     sourceLabel: string
   ) => void;
+  onQuickAddWebNode: (node: MindFileNode) => void;
   onUpdateConnectorStyle: (
     connId: string,
     updates: Partial<Pick<StorageConnectorConfig, 'color' | 'finish' | 'symbol' | 'name'>>
   ) => void;
   onFocusCategory: (categoryId: string) => void;
+  onRequestPaidUpgrade: (featureName: string) => void;
+  onExportBackup: () => void;
+  onImportBackup: (rawJson: string) => { ok: boolean; error?: string; count?: number };
 }
 
 async function readDirectoryHandleRecursively(
@@ -118,76 +126,164 @@ async function readDirectoryHandleRecursively(
   }
 }
 
+interface CloudConnectorDef {
+  id: string;
+  provider: StorageConnectorConfig['provider'];
+  name: string;
+  symbol: string;
+  color: string;
+  desc: string;
+  canonicalLaunchUrl: string;
+  starterNodes: { title: string; url: string; summary: string; appSymbol: string; appName: string }[];
+}
+
+const PAID_CLOUD_CONNECTORS: CloudConnectorDef[] = [
+  {
+    id: 'conn-gmail',
+    provider: 'gmail',
+    name: 'Gmail Live Deep-Links',
+    symbol: 'G',
+    color: '#EA4335',
+    desc: 'Pin Starred threads, receipts, and travel confirmations straight into 3D spheres.',
+    canonicalLaunchUrl: 'https://mail.google.com/mail/u/0/#inbox',
+    starterNodes: [
+      {
+        title: 'Gmail Starred & Action Items',
+        url: 'https://mail.google.com/mail/u/0/#starred',
+        summary: 'Instant jump to your starred Gmail threads via native browser sign-in.',
+        appSymbol: 'G',
+        appName: 'Gmail',
+      },
+      {
+        title: 'Gmail Receipts & Orders',
+        url: 'https://mail.google.com/mail/u/0/#search/receipt+OR+confirmation',
+        summary: 'Filtered Gmail search for order confirmations and travel receipts.',
+        appSymbol: 'G',
+        appName: 'Gmail',
+      },
+    ],
+  },
+  {
+    id: 'conn-outlook',
+    provider: 'outlook',
+    name: 'Microsoft Outlook',
+    symbol: 'O',
+    color: '#0078D4',
+    desc: 'Deep-link Outlook mail threads, work calendar, and flagged follow-ups.',
+    canonicalLaunchUrl: 'https://outlook.office.com/mail/',
+    starterNodes: [
+      {
+        title: 'Outlook Flagged Inbox',
+        url: 'https://outlook.office.com/mail/inbox',
+        summary: 'Direct Outlook web deeplink with native Microsoft sign-in.',
+        appSymbol: 'O',
+        appName: 'Outlook',
+      },
+      {
+        title: 'Outlook Calendar Week',
+        url: 'https://outlook.office.com/calendar/view/week',
+        summary: 'Weekly work and personal schedule in Outlook.',
+        appSymbol: 'C',
+        appName: 'Outlook Cal',
+      },
+    ],
+  },
+  {
+    id: 'conn-drive',
+    provider: 'google-drive',
+    name: 'Google Drive',
+    symbol: 'D',
+    color: '#0F9D58',
+    desc: 'Turn shared Drive folders, Docs, and Sheets into tactile 3D launch spheres.',
+    canonicalLaunchUrl: 'https://drive.google.com/drive/my-drive',
+    starterNodes: [
+      {
+        title: 'Google Drive Recent Files',
+        url: 'https://drive.google.com/drive/recent',
+        summary: 'Jump straight to recently edited Drive documents.',
+        appSymbol: 'D',
+        appName: 'Google Drive',
+      },
+      {
+        title: 'Google Drive Shared With Me',
+        url: 'https://drive.google.com/drive/shared-with-me',
+        summary: 'Direct launch to collaborative shared folders.',
+        appSymbol: 'D',
+        appName: 'Google Drive',
+      },
+    ],
+  },
+  {
+    id: 'conn-whatsapp',
+    provider: 'whatsapp',
+    name: 'WhatsApp',
+    symbol: 'W',
+    color: '#10B981',
+    desc: 'Pin family trip chats and saved shopping messages straight to your spheres.',
+    canonicalLaunchUrl: 'https://web.whatsapp.com/',
+    starterNodes: [
+      {
+        title: 'WhatsApp Web Chats',
+        url: 'https://web.whatsapp.com/',
+        summary: 'Opens WhatsApp Web directly with zero credential storage.',
+        appSymbol: 'W',
+        appName: 'WhatsApp',
+      },
+    ],
+  },
+  {
+    id: 'conn-discord',
+    provider: 'discord',
+    name: 'Discord',
+    symbol: 'D',
+    color: '#5865F2',
+    desc: 'Jump directly into community channels, project servers, and pinned threads.',
+    canonicalLaunchUrl: 'https://discord.com/channels/@me',
+    starterNodes: [
+      {
+        title: 'Discord Direct Messages',
+        url: 'https://discord.com/channels/@me',
+        summary: 'Launches Discord natively in your browser or desktop app.',
+        appSymbol: 'D',
+        appName: 'Discord',
+      },
+    ],
+  },
+];
+
 export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
   isOpen,
   onClose,
+  planTier,
   categories,
   connectors,
   onIngestDirectoryAndFiles,
+  onQuickAddWebNode,
   onUpdateConnectorStyle,
   onFocusCategory,
+  onRequestPaidUpgrade,
+  onExportBackup,
+  onImportBackup,
 }) => {
-  const [activeTab, setActiveTab] = useState<'filesystem' | 'gmail' | 'archives'>('filesystem');
+  const [activeTab, setActiveTab] = useState<'local' | 'cloud' | 'backup'>('local');
 
   // Local Directory Ingestion State
   const [isScanningDir, setIsScanningDir] = useState(false);
   const [dirError, setDirError] = useState<string | null>(null);
   const [dirSuccess, setDirSuccess] = useState<string | null>(null);
-  const [recentIngestedEntries, setRecentIngestedEntries] = useState<ParsedDirectoryEntry[]>([]);
   const directoryInputRef = useRef<HTMLInputElement>(null);
 
-  // Archive File Input State (.eml, .txt WhatsApp, .json Discord)
-  const archiveFileInputRef = useRef<HTMLInputElement>(null);
-  const [pendingArchiveConnId, setPendingArchiveConnId] = useState<string>('conn-email-vault');
+  // Quick Manual Bookmark State
+  const [linkUrl, setLinkUrl] = useState('');
+  const [linkLabel, setLinkLabel] = useState('');
+  const [linkClusterId, setLinkClusterId] = useState<string>(categories[0]?.id || 'hawaii-trip');
 
-  // Gmail OAuth 2.0 & API State
-  const [serverClientId, setServerClientId] = useState<string>('');
-  const [customClientId, setCustomClientId] = useState<string>(() => {
-    return sessionStorage.getItem('reactive_mind_gmail_client_id') || '';
-  });
-  const [accessToken, setAccessToken] = useState<string>('');
-  const [gmailQuery, setGmailQuery] = useState<string>('in:inbox');
-  const [isQueryingGmail, setIsQueryingGmail] = useState<boolean>(false);
-  const [gmailError, setGmailError] = useState<string | null>(null);
-  const [gmailSuccess, setGmailSuccess] = useState<string | null>(null);
+  // JSON Backup Import State
+  const backupInputRef = useRef<HTMLInputElement>(null);
+  const [backupMessage, setBackupMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const localConn =
     connectors.find((c) => c.provider === 'local-folder') || connectors[0];
-  const gmailConn =
-    connectors.find((c) => c.provider === 'gmail') ||
-    connectors.find((c) => c.provider === 'email-vault') ||
-    connectors[0];
-
-  useEffect(() => {
-    if (!isOpen) return;
-    fetch('/api/gmail/status')
-      .then((r) => r.json())
-      .then((data) => {
-        if (data?.clientId) {
-          setServerClientId(data.clientId);
-          if (!customClientId) {
-            setCustomClientId(data.clientId);
-          }
-        }
-      })
-      .catch(() => {
-        // ignore
-      });
-  }, [isOpen]);
-
-  // Listen for OAuth 2.0 popup postMessage returning an access_token for Gmail
-  useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'GMAIL_OAUTH_TOKEN' && event.data?.accessToken) {
-        const token = String(event.data.accessToken);
-        setAccessToken(token);
-        setGmailError(null);
-        void fetchGmailMessagesWithToken(token);
-      }
-    };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [gmailQuery, categories, connectors]);
 
   if (!isOpen) return null;
 
@@ -215,14 +311,13 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
           collected,
           categories,
           {
-            customColor: localConn.color,
-            customFinish: localConn.finish,
-            customSymbol: localConn.symbol,
-            targetCategoryId: localConn.categoryId,
+            customColor: localConn?.color || '#06B6D4',
+            customFinish: localConn?.finish || 'pearl',
+            customSymbol: localConn?.symbol || 'F',
+            targetCategoryId: localConn?.categoryId || 'conn-group-local',
           }
         );
 
-        setRecentIngestedEntries(collected);
         onIngestDirectoryAndFiles(
           localConn.id,
           category,
@@ -230,16 +325,13 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
           `${rootName} (${collected.length} files)`
         );
         setDirSuccess(
-          `Ingested ${collected.length} real files from "${rootName}" into 3D sphere "${category.name}".`
+          `Loaded ${collected.length} local files from "${rootName}" into sphere "${category.name}".`
         );
         setIsScanningDir(false);
         return;
       } catch (err: any) {
         setIsScanningDir(false);
-        if (err?.name === 'AbortError') {
-          return;
-        }
-        // Fall through to standard HTML5 <input webkitdirectory> fallback
+        if (err?.name === 'AbortError') return;
       }
     }
 
@@ -258,394 +350,308 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
     setDirSuccess(null);
 
     try {
-      const filesArray = Array.from(fileList)
-        .filter((f) => !f.name.startsWith('.'))
-        .slice(0, 40);
-
-      if (filesArray.length === 0) {
-        setDirError('No visible files found in the selected directory.');
-        setIsScanningDir(false);
-        return;
-      }
-
-      const firstRel = (filesArray[0] as any).webkitRelativePath || filesArray[0].name;
-      const rootName = firstRel.includes('/')
-        ? firstRel.split('/')[0]
-        : 'ImportedDirectory';
-
       const collected: ParsedDirectoryEntry[] = [];
-      for (const fileObj of filesArray) {
-        const relPath =
-          (fileObj as any).webkitRelativePath || `${rootName}/${fileObj.name}`;
+      let rootFolderName = 'Local Folder';
+      const maxFiles = Math.min(fileList.length, 40);
+
+      for (let i = 0; i < maxFiles; i++) {
+        const f = fileList[i];
+        const relPath = (f as any).webkitRelativePath || f.name;
+        if (i === 0 && relPath.includes('/')) {
+          rootFolderName = relPath.split('/')[0];
+        }
         let textPreview = '';
         if (
-          fileObj.size > 0 &&
-          fileObj.size < 120000 &&
-          (fileObj.type.startsWith('text/') ||
-            /\.(txt|md|json|csv|eml|log|ts|tsx|js|py|html|css)$/i.test(fileObj.name))
+          f.size > 0 &&
+          f.size < 100000 &&
+          (f.type.startsWith('text/') || /\.(txt|md|json|csv|eml|log)$/i.test(f.name))
         ) {
           try {
-            const raw = await fileObj.text();
-            textPreview = raw.slice(0, 700);
+            textPreview = (await f.text()).slice(0, 700);
           } catch {
             textPreview = '';
           }
         }
 
         collected.push({
-          name: fileObj.name,
+          name: f.name,
           relativePath: relPath,
-          topFolderName: rootName,
-          mimeType: fileObj.type || 'application/octet-stream',
-          sizeBytes: fileObj.size,
-          lastModified: fileObj.lastModified || Date.now(),
+          topFolderName: rootFolderName,
+          mimeType: f.type || 'application/octet-stream',
+          sizeBytes: f.size,
+          lastModified: f.lastModified || Date.now(),
           textPreview,
         });
       }
 
       const { category, nodes } = mapDirectoryEntriesToSceneNodes(
-        rootName,
+        rootFolderName,
         collected,
         categories,
         {
-          customColor: localConn.color,
-          customFinish: localConn.finish,
-          customSymbol: localConn.symbol,
-          targetCategoryId: localConn.categoryId,
+          customColor: localConn?.color || '#06B6D4',
+          customFinish: localConn?.finish || 'pearl',
+          customSymbol: localConn?.symbol || 'F',
+          targetCategoryId: localConn?.categoryId || 'conn-group-local',
         }
       );
 
-      setRecentIngestedEntries(collected);
       onIngestDirectoryAndFiles(
         localConn.id,
         category,
         nodes,
-        `${rootName} (${collected.length} files)`
+        `${rootFolderName} (${collected.length} files)`
       );
       setDirSuccess(
-        `Ingested ${collected.length} real files from "${rootName}" into 3D sphere "${category.name}".`
+        `Loaded ${collected.length} local files from "${rootFolderName}" into sphere "${category.name}".`
       );
     } catch (err: any) {
-      setDirError(err?.message || 'Failed to parse selected directory.');
+      setDirError(err?.message || 'Unable to read selected directory.');
     } finally {
       setIsScanningDir(false);
     }
   };
 
-  const handleStartGoogleOAuthFlow = () => {
-    setGmailError(null);
-    setGmailSuccess(null);
-
-    const activeClientId = customClientId.trim() || serverClientId.trim();
-    if (!activeClientId) {
-      setGmailError(
-        'OAuth 2.0 Client ID is required to initiate Google authentication. Enter your Google Cloud OAuth Client ID below or provide a valid Bearer Access Token with gmail.readonly scope.'
-      );
+  const handleAddManualLink = (e: React.FormEvent) => {
+    e.preventDefault();
+    setDirError(null);
+    const targetCat = categories.some((c) => c.id === linkClusterId)
+      ? linkClusterId
+      : categories[0]?.id || 'personal';
+    const node = parseUrlToQuickNode(linkUrl, targetCat, {
+      customTitle: linkLabel.trim() || undefined,
+    });
+    if (!node) {
+      setDirError('Enter a valid URL such as kingsoopers.com or https://www.tripadvisor.com');
       return;
     }
-
-    sessionStorage.setItem('reactive_mind_gmail_client_id', activeClientId);
-    const redirectUri = `${window.location.origin}/auth/callback`;
-    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    authUrl.searchParams.set('client_id', activeClientId);
-    authUrl.searchParams.set('redirect_uri', redirectUri);
-    authUrl.searchParams.set('response_type', 'token');
-    authUrl.searchParams.set('scope', GMAIL_READONLY_SCOPE);
-    authUrl.searchParams.set('include_granted_scopes', 'true');
-    authUrl.searchParams.set('prompt', 'consent');
-    authUrl.searchParams.set('state', 'gmail');
-
-    window.open(authUrl.toString(), 'gmail_oauth_popup', 'width=540,height=660');
+    onQuickAddWebNode(node);
+    setLinkUrl('');
+    setLinkLabel('');
+    setDirSuccess(`Added "${node.title}" to your 3D spheres!`);
   };
 
-  const fetchGmailMessagesWithToken = async (tokenOverride?: string) => {
-    const tokenToUse = (tokenOverride ?? accessToken).trim();
-    setGmailError(null);
-    setGmailSuccess(null);
-
-    if (!tokenToUse) {
-      setGmailError(
-        `No OAuth 2.0 access token present. Authenticate with Google OAuth (${GMAIL_READONLY_SCOPE}) or paste a valid Bearer token first.`
-      );
+  const handleConnectPaidCloud = (def: CloudConnectorDef) => {
+    if (planTier === 'free') {
+      onRequestPaidUpgrade(def.name);
       return;
     }
 
-    setIsQueryingGmail(true);
+    const catId = `cloud-${def.provider}`;
+    const existing = categories.find((c) => c.id === catId);
+    const count = categories.length;
+    const category: MindCategory = existing || {
+      id: catId,
+      name: def.name.split(' ')[0] === 'Microsoft' ? 'Outlook' : def.name.split(' ')[0],
+      symbol: def.symbol,
+      color: def.color,
+      description: def.desc,
+      finish: 'glass',
+      orbitRadius: 5.1,
+      orbitAngle: (count * (Math.PI * 2)) / Math.max(count + 1, 1),
+      elevation: count % 2 === 0 ? 0.5 : -0.5,
+      isConnectorGroup: true,
+      connectorType: def.provider === 'email-vault' ? 'email-archive' : def.provider,
+    };
+
+    const nodes: MindFileNode[] = def.starterNodes.map((s, idx) => ({
+      id: `${catId}-node-${idx}-${Date.now().toString().slice(-4)}`,
+      title: s.title,
+      categoryId: category.id,
+      appSymbol: s.appSymbol,
+      appName: s.appName,
+      locationPath: s.url.replace(/^https?:\/\//, ''),
+      storageDrive: def.name,
+      fileKind: def.provider === 'gmail' || def.provider === 'outlook' ? 'email' : 'note',
+      sizeLabel: 'Live Link',
+      updatedAt: 'Connected',
+      summary: s.summary,
+      content: `${s.title}\nCanonical Deep-Link: ${s.url}\n\nZero credentials stored — opens in your native signed-in browser.`,
+      importance: 1.15,
+      workloadPriority: 'today',
+      primaryUrl: s.url,
+    }));
+
+    onIngestDirectoryAndFiles(def.id, category, nodes, `${def.name} (${nodes.length} live links)`);
+    setDirSuccess(`Connected ${def.name} into sphere "${category.name}".`);
+  };
+
+  const handleImportJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
     try {
-      const res = await fetch(
-        `/api/gmail/messages?maxResults=12&q=${encodeURIComponent(gmailQuery.trim() || 'in:inbox')}`,
-        {
-          headers: {
-            Authorization: `Bearer ${tokenToUse}`,
-          },
-        }
-      );
-
-      const data = await res.json();
-      if (!res.ok || !data.authenticated) {
-        throw new Error(
-          data.error ||
-            `Gmail API returned HTTP ${res.status}. Verify your token has ${GMAIL_READONLY_SCOPE} permission.`
-        );
+      const text = await file.text();
+      const result = onImportBackup(text);
+      if (result.ok) {
+        setBackupMessage({
+          ok: true,
+          text: `Restored ${result.count ?? 0} nodes from "${file.name}" into local storage.`,
+        });
+      } else {
+        setBackupMessage({ ok: false, text: result.error || 'Could not import JSON backup.' });
       }
-
-      const rawMessages: Array<{
-        id: string;
-        threadId: string;
-        subject: string;
-        from: string;
-        date: string;
-        snippet: string;
-        sizeEstimate: number;
-        internalDate: number;
-      }> = data.messages || [];
-
-      if (rawMessages.length === 0) {
-        setGmailError(`Authenticated successfully, but no messages matched query "${gmailQuery}".`);
-        setIsQueryingGmail(false);
-        return;
-      }
-
-      const entries: ParsedDirectoryEntry[] = rawMessages.map((msg) => ({
-        name: msg.subject,
-        relativePath: `Gmail/${gmailQuery || 'Inbox'}/${msg.id}.eml`,
-        topFolderName: 'Gmail Inbox',
-        mimeType: 'message/rfc822',
-        sizeBytes: msg.sizeEstimate || 2048,
-        lastModified: msg.internalDate || Date.now(),
-        textPreview: `From: ${msg.from}\nDate: ${msg.date}\nThread ID: ${msg.threadId}\n\n${msg.snippet}`,
-      }));
-
-      const { category, nodes } = mapDirectoryEntriesToSceneNodes(
-        'Gmail Inbox',
-        entries,
-        categories,
-        {
-          customColor: gmailConn.color,
-          customFinish: gmailConn.finish,
-          customSymbol: 'G',
-          targetCategoryId: gmailConn.categoryId,
-        }
-      );
-
-      onIngestDirectoryAndFiles(
-        gmailConn.id,
-        category,
-        nodes,
-        `Gmail API (${nodes.length} messages)`
-      );
-      setGmailSuccess(
-        `Imported ${nodes.length} live Gmail messages via ${GMAIL_READONLY_SCOPE} into the 3D scene.`
-      );
-    } catch (err: any) {
-      setGmailError(err?.message || 'Failed to query /api/gmail/messages.');
+    } catch {
+      setBackupMessage({ ok: false, text: 'Failed to read backup file.' });
     } finally {
-      setIsQueryingGmail(false);
+      e.target.value = '';
     }
   };
-
-  const handleArchiveFilesImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const fileList = e.target.files;
-    if (!fileList || fileList.length === 0) return;
-
-    const conn =
-      connectors.find((c) => c.id === pendingArchiveConnId) || connectors[0];
-    const uploaded = Array.from(fileList).slice(0, 25);
-    const entries: ParsedDirectoryEntry[] = [];
-
-    for (const fileObj of uploaded) {
-      let textPreview = '';
-      if (fileObj.size < 350000) {
-        try {
-          const raw = await fileObj.text();
-          textPreview = raw.slice(0, 800);
-        } catch {
-          textPreview = '';
-        }
-      }
-
-      entries.push({
-        name: fileObj.name,
-        relativePath: `${conn.name}/${fileObj.name}`,
-        topFolderName: conn.name,
-        mimeType: fileObj.type || 'text/plain',
-        sizeBytes: fileObj.size,
-        lastModified: fileObj.lastModified || Date.now(),
-        textPreview,
-      });
-    }
-
-    const { category, nodes } = mapDirectoryEntriesToSceneNodes(
-      conn.name,
-      entries,
-      categories,
-      {
-        customColor: conn.color,
-        customFinish: conn.finish,
-        customSymbol: conn.symbol,
-        targetCategoryId: conn.categoryId,
-      }
-    );
-
-    onIngestDirectoryAndFiles(
-      conn.id,
-      category,
-      nodes,
-      `${conn.name} (${nodes.length} files)`
-    );
-  };
-
-  const redirectUriDisplay = `${window.location.origin}/auth/callback`;
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/45 flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-4xl bg-white border border-slate-200 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]"
+        className="w-full max-w-3xl max-h-[86vh] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Hidden Native Directory & File Fallback Inputs */}
-        <input
-          ref={directoryInputRef}
-          type="file"
-          multiple
-          // @ts-expect-error standard HTML5 directory attributes
-          webkitdirectory=""
-          directory=""
-          className="hidden"
-          onChange={handleFallbackDirectoryInput}
-        />
-        <input
-          ref={archiveFileInputRef}
-          type="file"
-          multiple
-          accept=".eml,.mbox,.txt,.json,.csv,.md,.pdf"
-          className="hidden"
-          onChange={handleArchiveFilesImport}
-        />
-
-        {/* Modal Header */}
+        {/* Header */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-4">
-          <div>
-            <h2 className="font-display text-lg font-bold text-slate-900">
-              Data Connectors & Real Filesystem Ingestion
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Ingest real local directories with native File System Access API or configure OAuth 2.0 credentials for Gmail.
-            </p>
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center">
+              <HardDrive size={18} />
+            </div>
+            <div>
+              <h2 className="font-display text-lg font-extrabold text-slate-900">
+                Sources, Local Folders &amp; Cloud Sync
+              </h2>
+              <p className="text-xs text-slate-500">
+                Local folders, manual web links &amp; JSON backup are free forever. Cloud connectors require Paid Cloud Tier.
+              </p>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-200/60 transition-colors"
+            className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-200/70"
+            aria-label="Close connectors modal"
           >
             <X size={18} />
           </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <div className="px-6 pt-3 bg-slate-50/60 border-b border-slate-200 flex items-center gap-2">
+        {/* Tab Bar */}
+        <div className="px-6 pt-3 bg-white border-b border-slate-200 flex items-center gap-4 text-xs font-bold">
           <button
             type="button"
-            onClick={() => setActiveTab('filesystem')}
-            className={`px-4 py-2 text-xs font-bold rounded-t-xl border-b-2 transition-colors flex items-center gap-2 ${
-              activeTab === 'filesystem'
-                ? 'border-blue-600 text-blue-600 bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
+            onClick={() => setActiveTab('local')}
+            className={`pb-3 border-b-2 transition-colors flex items-center gap-1.5 ${
+              activeTab === 'local'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            <HardDrive size={14} />
-            <span>1. Local Filesystem Ingestion (Web Native)</span>
+            <FolderOpen size={14} />
+            <span>Local Folders &amp; Links (Free)</span>
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('gmail')}
-            className={`px-4 py-2 text-xs font-bold rounded-t-xl border-b-2 transition-colors flex items-center gap-2 ${
-              activeTab === 'gmail'
-                ? 'border-blue-600 text-blue-600 bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
+            onClick={() => setActiveTab('cloud')}
+            className={`pb-3 border-b-2 transition-colors flex items-center gap-1.5 ${
+              activeTab === 'cloud'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            <Mail size={14} />
-            <span>2. Gmail OAuth 2.0 Configuration</span>
+            <Cloud size={14} />
+            <span>Cloud Connectors</span>
+            {planTier === 'free' && (
+              <span className="px-1.5 py-0.5 text-[10px] rounded bg-blue-100 text-blue-700 font-bold">
+                PRO
+              </span>
+            )}
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('archives')}
-            className={`px-4 py-2 text-xs font-bold rounded-t-xl border-b-2 transition-colors flex items-center gap-2 ${
-              activeTab === 'archives'
-                ? 'border-blue-600 text-blue-600 bg-white'
-                : 'border-transparent text-slate-600 hover:text-slate-900'
+            onClick={() => setActiveTab('backup')}
+            className={`pb-3 border-b-2 transition-colors flex items-center gap-1.5 ${
+              activeTab === 'backup'
+                ? 'border-blue-600 text-blue-600'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
             }`}
           >
-            <MessageSquare size={14} />
-            <span>3. Chat & Email File Archives (.eml / .txt / .json)</span>
+            <Download size={14} />
+            <span>JSON Backup (Free)</span>
           </button>
         </div>
 
-        {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-5 flex-1">
-          {activeTab === 'filesystem' && (
-            <div className="space-y-5">
-              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-4">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="flex items-center gap-3.5">
-                    <div
-                      className="w-12 h-12 rounded-2xl text-white font-display font-extrabold text-xl flex items-center justify-center shadow-sm shrink-0"
-                      style={{ backgroundColor: localConn.color }}
-                    >
-                      {localConn.symbol}
-                    </div>
-                    <div>
-                      <h3 className="font-display font-bold text-base text-slate-900">
-                        Import Local Directory (File System Access API)
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5 max-w-xl">
-                        Uses <code className="font-mono text-slate-700">window.showDirectoryPicker()</code> with automatic fallback to standard HTML5 directory input. Recursively parses real filenames, relative paths, MIME types, byte sizes, and modification timestamps into 3D spheres.
-                      </p>
-                    </div>
-                  </div>
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+          {dirError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 flex items-center gap-2">
+              <AlertCircle size={14} className="shrink-0" />
+              <span>{dirError}</span>
+            </div>
+          )}
+          {dirSuccess && (
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-2 font-medium">
+                <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
+                {dirSuccess}
+              </span>
+              <button
+                type="button"
+                onClick={() => setDirSuccess(null)}
+                className="text-emerald-700 hover:text-emerald-900"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
+          {/* TAB 1: FREE LOCAL FOLDERS + MANUAL LINKS */}
+          {activeTab === 'local' && (
+            <div className="space-y-5">
+              {/* Local Folder Picker */}
+              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <h3 className="font-display text-sm font-extrabold text-slate-900">
+                      Link a Local Computer Folder (100% Free &amp; Client-Side)
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Maps your folder directly into a tactile 3D sphere using the browser’s local File System API. Nothing leaves your device.
+                    </p>
+                  </div>
                   <button
                     type="button"
                     disabled={isScanningDir}
                     onClick={handleImportLocalDirectory}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold transition-colors shadow-sm shrink-0"
+                    className="px-4 py-2.5 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl whitespace-nowrap shrink-0 flex items-center gap-2 shadow-sm"
                   >
                     <FolderOpen size={15} />
-                    <span>
-                      {isScanningDir ? 'Scanning Directory...' : 'Import Local Directory'}
-                    </span>
+                    {isScanningDir ? 'Scanning Folder...' : 'Select Local Folder'}
                   </button>
                 </div>
 
-                {/* Sphere Color & Finish Customizer */}
-                <div className="pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-600">
-                      Directory Sphere Color:
-                    </span>
-                    {PRESET_COLORS.map((hex) => (
-                      <button
-                        key={hex}
-                        type="button"
-                        onClick={() => onUpdateConnectorStyle(localConn.id, { color: hex })}
-                        className={`w-5 h-5 rounded-full transition-transform ${
-                          localConn.color.toLowerCase() === hex.toLowerCase()
-                            ? 'scale-125 ring-2 ring-slate-900 ring-offset-1'
-                            : 'opacity-80 hover:opacity-100'
-                        }`}
-                        style={{ backgroundColor: hex }}
-                      />
-                    ))}
-                  </div>
+                {/* Hidden webkitdirectory fallback */}
+                <input
+                  ref={directoryInputRef}
+                  type="file"
+                  multiple
+                  {...({ webkitdirectory: '', directory: '' } as any)}
+                  onChange={handleFallbackDirectoryInput}
+                  className="hidden"
+                />
 
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold text-slate-600">
-                      3D Material Finish:
-                    </span>
+                {localConn && (
+                  <div className="pt-3 border-t border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-bold text-slate-500">Sphere Color:</span>
+                      {PRESET_COLORS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          onClick={() => onUpdateConnectorStyle(localConn.id, { color: hex })}
+                          className={`w-5 h-5 rounded-full border-2 ${
+                            localConn.color === hex ? 'border-slate-900 scale-110' : 'border-transparent'
+                          }`}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Color ${hex}`}
+                        />
+                      ))}
+                    </div>
                     <select
                       value={localConn.finish}
                       onChange={(e) =>
@@ -653,244 +659,245 @@ export const ConnectorsModal: React.FC<ConnectorsModalProps> = ({
                           finish: e.target.value as MaterialFinish,
                         })
                       }
-                      className="px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-lg text-slate-800 font-semibold"
+                      className="px-2.5 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg text-slate-700"
                     >
-                      {FINISH_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
+                      {FINISH_OPTIONS.map((f) => (
+                        <option key={f.value} value={f.value}>
+                          {f.label}
                         </option>
                       ))}
                     </select>
                   </div>
-                </div>
+                )}
               </div>
 
-              {dirError && (
-                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center gap-2.5">
-                  <AlertCircle size={16} className="text-rose-600 shrink-0" />
-                  <span>{dirError}</span>
+              {/* Manual Web Link / Deep-Link Creator */}
+              <div className="p-5 rounded-2xl bg-white border border-slate-200 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Link2 size={15} className="text-blue-600" />
+                  <h3 className="font-display text-sm font-extrabold text-slate-900">
+                    Add Unlimited Manual Web Links (Free)
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Add Tripadvisor, King Soopers, Walmart, Amazon, eBay, or any URL. Reactive Mind launches the canonical page natively so your browser handles login.
+                </p>
+                <form onSubmit={handleAddManualLink} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <input
+                    type="text"
+                    value={linkUrl}
+                    onChange={(e) => setLinkUrl(e.target.value)}
+                    placeholder="https://www.kingsoopers.com/"
+                    className="sm:col-span-5 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500"
+                  />
+                  <input
+                    type="text"
+                    value={linkLabel}
+                    onChange={(e) => setLinkLabel(e.target.value)}
+                    placeholder="Optional label"
+                    className="sm:col-span-3 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500"
+                  />
+                  <select
+                    value={linkClusterId}
+                    onChange={(e) => setLinkClusterId(e.target.value)}
+                    className="sm:col-span-2 px-2 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none"
+                  >
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="submit"
+                    className="sm:col-span-2 py-2 px-3 text-xs font-bold text-white bg-slate-900 hover:bg-slate-800 rounded-xl flex items-center justify-center gap-1"
+                  >
+                    <Plus size={13} />
+                    Add
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: PAID CLOUD CONNECTORS (GATED FOR FREE TIER) */}
+          {activeTab === 'cloud' && (
+            <div className="space-y-4">
+              {planTier === 'free' && (
+                <div className="p-4 rounded-xl bg-blue-50 border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-extrabold text-blue-900 flex items-center gap-1.5">
+                      <Sparkles size={14} className="text-blue-600" />
+                      Cloud-Connected Life OS (Paid Tier)
+                    </div>
+                    <p className="text-xs text-blue-800/80">
+                      Click any connector below to preview how Paid Cloud Tier unlocks Gmail, Outlook, Google Drive, WhatsApp, Discord, and Phone ↔ Desktop sync.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onRequestPaidUpgrade('Cloud Connectors & Sync')}
+                    className="px-4 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-500 rounded-xl whitespace-nowrap shrink-0"
+                  >
+                    Unlock Cloud Tier
+                  </button>
                 </div>
               )}
 
-              {dirSuccess && (
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
-                    <span className="font-semibold">{dirSuccess}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {PAID_CLOUD_CONNECTORS.map((def) => {
+                  const isConnected = categories.some((c) => c.id === `cloud-${def.provider}`);
+                  return (
+                    <div
+                      key={def.id}
+                      className="p-4 rounded-xl border border-slate-200 bg-white flex flex-col justify-between gap-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <span
+                          className="w-9 h-9 rounded-full text-white font-display font-extrabold text-sm flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: def.color }}
+                        >
+                          {def.symbol}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                            <span>{def.name}</span>
+                            {planTier === 'free' && (
+                              <Lock size={12} className="text-slate-400 shrink-0" />
+                            )}
+                          </div>
+                          <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
+                            {def.desc}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+                        <a
+                          href={def.canonicalLaunchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] font-semibold text-slate-500 hover:text-blue-600 flex items-center gap-1"
+                        >
+                          <span>Open Site</span>
+                          <ExternalLink size={11} />
+                        </a>
+
+                        {isConnected ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onFocusCategory(`cloud-${def.provider}`);
+                              onClose();
+                            }}
+                            className="px-3 py-1.5 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg"
+                          >
+                            Focus Sphere
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleConnectPaidCloud(def)}
+                            className={`px-3 py-1.5 text-[11px] font-bold rounded-lg flex items-center gap-1.5 transition-colors ${
+                              planTier === 'paid'
+                                ? 'bg-blue-600 hover:bg-blue-500 text-white'
+                                : 'bg-slate-100 hover:bg-blue-600 hover:text-white text-slate-700'
+                            }`}
+                          >
+                            {planTier === 'free' ? (
+                              <>
+                                <Lock size={11} />
+                                <span>Unlock</span>
+                              </>
+                            ) : (
+                              <>
+                                {def.provider === 'gmail' || def.provider === 'outlook' ? (
+                                  <Mail size={11} />
+                                ) : (
+                                  <MessageSquare size={11} />
+                                )}
+                                <span>Add Sphere</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: FREE LOCAL JSON EXPORT / IMPORT BACKUP */}
+          {activeTab === 'backup' && (
+            <div className="space-y-4">
+              {backupMessage && (
+                <div
+                  className={`p-3 rounded-xl border text-xs font-medium ${
+                    backupMessage.ok
+                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      : 'bg-rose-50 border-rose-200 text-rose-700'
+                  }`}
+                >
+                  {backupMessage.text}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-700 flex items-center justify-center">
+                    <Download size={18} />
                   </div>
+                  <h3 className="font-display text-sm font-extrabold text-slate-900">
+                    Export Local JSON Backup
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Download a portable <code className="font-mono">.json</code> file containing all your spheres, colors, and instant-launch links. 100% free and offline-ready.
+                  </p>
                   <button
                     type="button"
                     onClick={() => {
-                      onFocusCategory(localConn.categoryId);
-                      onClose();
+                      onExportBackup();
+                      setBackupMessage({
+                        ok: true,
+                        text: 'Downloaded your Reactive Mind local JSON backup.',
+                      });
                     }}
-                    className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-500 shrink-0"
+                    className="w-full py-2.5 text-xs font-bold text-white bg-emerald-600 hover:bg-emerald-500 rounded-xl flex items-center justify-center gap-1.5"
                   >
-                    Focus 3D Sphere →
+                    <Download size={14} />
+                    Download Backup (.json)
                   </button>
                 </div>
-              )}
 
-              {/* Live Ingested File Metadata Table */}
-              {recentIngestedEntries.length > 0 && (
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-xs font-bold text-slate-700">
-                    <span>Parsed Real File Metadata ({recentIngestedEntries.length} nodes)</span>
-                    <span className="font-mono text-[11px] text-slate-500">
-                      Mapped to initialData.ts 3D Schema
-                    </span>
+                <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                  <div className="w-9 h-9 rounded-xl bg-blue-100 text-blue-700 flex items-center justify-center">
+                    <Upload size={18} />
                   </div>
-                  <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 text-xs">
-                    {recentIngestedEntries.map((entry, idx) => (
-                      <div
-                        key={`${entry.relativePath}-${idx}`}
-                        className="px-4 py-2.5 flex items-center justify-between gap-4 bg-white hover:bg-slate-50"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-slate-900 truncate">
-                            {entry.name}
-                          </div>
-                          <div className="font-mono text-[11px] text-slate-500 truncate">
-                            {entry.relativePath}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-3 text-[11px] text-slate-500 shrink-0 tabular-nums">
-                          <span className="px-2 py-0.5 rounded bg-slate-100 font-mono text-slate-700">
-                            {entry.mimeType}
-                          </span>
-                          <span>{formatFileSize(entry.sizeBytes)}</span>
-                          <span>
-                            {new Date(entry.lastModified).toLocaleDateString()}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeTab === 'gmail' && (
-            <div className="space-y-4">
-              {/* Configuration Status Banner */}
-              <div
-                className={`p-4 rounded-xl border flex items-start gap-3 ${
-                  serverClientId || customClientId || accessToken
-                    ? 'bg-blue-50/70 border-blue-200 text-slate-800'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
-                }`}
-              >
-                <KeyRound
-                  size={18}
-                  className={
-                    serverClientId || customClientId || accessToken
-                      ? 'text-blue-600 shrink-0 mt-0.5'
-                      : 'text-amber-600 shrink-0 mt-0.5'
-                  }
-                />
-                <div className="text-xs space-y-1">
-                  <div className="font-bold">
-                    {serverClientId
-                      ? 'Server GOOGLE_CLIENT_ID Detected'
-                      : 'Gmail OAuth 2.0 Configuration Required'}
-                  </div>
-                  <p className="text-slate-600 leading-relaxed">
-                    Server endpoint <code className="font-mono font-semibold">/api/gmail/messages</code> queries real messages using the{' '}
-                    <code className="font-mono font-semibold text-blue-700">
-                      {GMAIL_READONLY_SCOPE}
-                    </code>{' '}
-                    scope. Provide your Google OAuth 2.0 Client ID (with Authorized Redirect URI{' '}
-                    <code className="font-mono bg-white px-1.5 py-0.5 rounded border border-slate-200">
-                      {redirectUriDisplay}
-                    </code>
-                    ) or paste an OAuth 2.0 Bearer Access Token to ingest real messages.
+                  <h3 className="font-display text-sm font-extrabold text-slate-900">
+                    Import Local JSON Backup
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Restore a previously exported Reactive Mind backup onto this browser or device in one click without needing a cloud account.
                   </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <label className="block text-xs font-bold text-slate-700">
-                    Option A: Google OAuth 2.0 Client ID (Popup Flow)
-                  </label>
                   <input
-                    type="text"
-                    value={customClientId}
-                    onChange={(e) => setCustomClientId(e.target.value)}
-                    placeholder="e.g. 1234567890-abc.apps.googleusercontent.com"
-                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-500"
+                    ref={backupInputRef}
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleImportJsonFile}
+                    className="hidden"
                   />
                   <button
                     type="button"
-                    onClick={handleStartGoogleOAuthFlow}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors"
+                    onClick={() => backupInputRef.current?.click()}
+                    className="w-full py-2.5 text-xs font-bold text-slate-900 bg-white hover:bg-slate-100 border border-slate-300 rounded-xl flex items-center justify-center gap-1.5"
                   >
-                    <ExternalLink size={14} />
-                    <span>Authorize with Google OAuth 2.0</span>
+                    <Upload size={14} />
+                    Choose Backup File (.json)
                   </button>
-                </div>
-
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                  <label className="block text-xs font-bold text-slate-700">
-                    Option B: Direct OAuth 2.0 Bearer Access Token
-                  </label>
-                  <input
-                    type="password"
-                    value={accessToken}
-                    onChange={(e) => setAccessToken(e.target.value)}
-                    placeholder="Paste ya29... token with gmail.readonly scope"
-                    className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-500"
-                  />
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={gmailQuery}
-                      onChange={(e) => setGmailQuery(e.target.value)}
-                      placeholder="Gmail query (e.g. in:inbox, is:starred)"
-                      className="flex-1 px-3 py-2 text-xs bg-white border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-500"
-                    />
-                    <button
-                      type="button"
-                      disabled={isQueryingGmail}
-                      onClick={() => fetchGmailMessagesWithToken()}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-semibold transition-colors shrink-0"
-                    >
-                      <RefreshCw size={13} className={isQueryingGmail ? 'animate-spin' : ''} />
-                      <span>{isQueryingGmail ? 'Querying...' : 'Query Gmail API'}</span>
-                    </button>
-                  </div>
                 </div>
               </div>
-
-              {gmailError && (
-                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2.5">
-                  <AlertCircle size={16} className="text-rose-600 shrink-0 mt-0.5" />
-                  <div>
-                    <div className="font-bold">Gmail Authentication / Query Error</div>
-                    <div className="mt-0.5">{gmailError}</div>
-                  </div>
-                </div>
-              )}
-
-              {gmailSuccess && (
-                <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
-                    <span className="font-semibold">{gmailSuccess}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={onClose}
-                    className="px-3 py-1 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-500"
-                  >
-                    View in 3D Scene →
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {activeTab === 'archives' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {connectors
-                .filter((c) => c.provider !== 'local-folder')
-                .map((conn) => (
-                  <div
-                    key={conn.id}
-                    className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between gap-3"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div
-                        className="w-10 h-10 rounded-xl text-white font-display font-extrabold text-base flex items-center justify-center shrink-0"
-                        style={{ backgroundColor: conn.color }}
-                      >
-                        {conn.symbol}
-                      </div>
-                      <div>
-                        <h4 className="font-display font-bold text-sm text-slate-900">
-                          {conn.name}
-                        </h4>
-                        <p className="text-[11px] text-slate-500">{conn.accountOrPathLabel}</p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPendingArchiveConnId(conn.id);
-                        if (archiveFileInputRef.current) {
-                          archiveFileInputRef.current.value = '';
-                          archiveFileInputRef.current.click();
-                        }
-                      }}
-                      className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-200 text-xs font-semibold transition-colors"
-                    >
-                      <Upload size={13} />
-                      <span>Select Real Files (.eml / .txt / .json)</span>
-                    </button>
-                  </div>
-                ))}
             </div>
           )}
         </div>

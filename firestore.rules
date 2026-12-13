@@ -81,7 +81,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'workspaceId', 'ownerId', 'title', 'categoryId', 'appSymbol', 'appName',
           'locationPath', 'storageDrive', 'fileKind', 'sizeLabel', 'updatedAtLabel',
-          'summary', 'content', 'importance', 'workloadPriority', 'createdAt', 'updatedAt'
+          'summary', 'content', 'importance', 'workloadPriority',
+          'primaryUrl', 'proofUrl', 'proofLabel', 'createdAt', 'updatedAt'
         ]) &&
         data.workspaceId is string && data.workspaceId.size() >= 1 && data.workspaceId.size() <= 128 && data.workspaceId.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.workspaceId == workspaceId &&
@@ -102,6 +103,9 @@ service cloud.firestore {
         (data.importance is int || data.importance is float) &&
         data.workloadPriority is string && data.workloadPriority.size() <= 24 &&
         (data.workloadPriority == 'urgent' || data.workloadPriority == 'today' || data.workloadPriority == 'caught-up') &&
+        (!('primaryUrl' in data) || (data.primaryUrl is string && data.primaryUrl.size() <= 1000)) &&
+        (!('proofUrl' in data) || (data.proofUrl is string && data.proofUrl.size() <= 1000)) &&
+        (!('proofLabel' in data) || (data.proofLabel is string && data.proofLabel.size() <= 80)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -201,7 +205,8 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'title', 'categoryId', 'appSymbol', 'appName', 'locationPath', 'storageDrive',
-            'fileKind', 'sizeLabel', 'updatedAtLabel', 'summary', 'content', 'importance', 'workloadPriority', 'updatedAt'
+            'fileKind', 'sizeLabel', 'updatedAtLabel', 'summary', 'content', 'importance',
+            'workloadPriority', 'primaryUrl', 'proofUrl', 'proofLabel', 'updatedAt'
           ]) &&
           isWorkspaceOwner(workspaceId);
 

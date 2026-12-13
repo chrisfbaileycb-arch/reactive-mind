@@ -15,14 +15,23 @@ export default defineConfig({
       includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
       manifest: {
         id: '/',
-        name: 'Reactive Mind — 3D Workspace',
+        name: 'Reactive Mind — Visual Life Launcher',
         short_name: 'ReactiveMind',
-        description: 'Bright, interactive 3D mind map and everyday file bubble workspace.',
+        description: 'Fast, tactile 3D Visual Life Launcher & Spatial Home Screen for everyday links, trips, shopping, and local folders.',
         theme_color: '#F8FAFC',
         background_color: '#F8FAFC',
         display: 'standalone',
         start_url: '/',
         scope: '/',
+        share_target: {
+          action: '/share-capture',
+          method: 'GET',
+          params: {
+            title: 'title',
+            text: 'text',
+            url: 'url',
+          },
+        },
         icons: [
           {
             src: '/pwa-192x192.png',
@@ -45,6 +54,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
         runtimeCaching: [
           {

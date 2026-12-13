@@ -201,6 +201,21 @@
           "enum": ["urgent", "today", "caught-up"],
           "maxLength": 24
         },
+        "primaryUrl": {
+          "type": "string",
+          "description": "Optional canonical external URL launched deterministically on tap.",
+          "maxLength": 1000
+        },
+        "proofUrl": {
+          "type": "string",
+          "description": "Optional secondary URL for receipt, confirmation email, or proof.",
+          "maxLength": 1000
+        },
+        "proofLabel": {
+          "type": "string",
+          "description": "Optional display label for proofUrl.",
+          "maxLength": 80
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"

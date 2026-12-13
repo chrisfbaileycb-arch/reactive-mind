@@ -583,45 +583,66 @@ const FileBubbleNode: React.FC<FileBubbleNodeProps> = ({
           distanceFactor={12}
           zIndexRange={[10, 0]}
         >
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectFile(file.id);
-            }}
+          <div
             className={`group flex flex-col items-center text-center transition-transform duration-150 ${
               isDimmed ? 'opacity-30' : 'opacity-100'
             }`}
           >
             <div
-              className={`px-2.5 py-1 rounded-xl border transition-all whitespace-nowrap ${
+              className={`px-2.5 py-1 rounded-xl border transition-all whitespace-nowrap flex items-center gap-1.5 ${
                 isSelected
                   ? 'bg-slate-900 text-white border-slate-900 shadow-lg scale-105'
                   : isRetrieved
                   ? 'bg-white text-slate-900 border-blue-500 shadow-md ring-2 ring-blue-500/20'
-                  : 'bg-white/95 text-slate-800 border-slate-200/90 shadow-xs hover:bg-white hover:shadow-md'
+                  : 'bg-white text-slate-800 border-slate-200 shadow-xs hover:shadow-md'
               }`}
             >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-tight">
-                <span
-                  className="w-4 h-4 rounded-full text-white text-[9px] font-extrabold flex items-center justify-center shrink-0"
-                  style={{ backgroundColor: displayMeta.color }}
-                >
-                  {file.appSymbol}
-                </span>
-                <span>{file.title}</span>
-              </div>
-              {(isSelected || isRetrieved || hovered || formation === 'daily-flow') && (
-                <div
-                  className={`text-[10px] mt-0.5 ${
-                    isSelected ? 'text-slate-300' : 'text-slate-500'
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectFile(file.id);
+                }}
+                className="flex flex-col items-start text-left focus:outline-none"
+              >
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-tight">
+                  <span
+                    className="w-4 h-4 rounded-full text-white text-[9px] font-extrabold flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: displayMeta.color }}
+                  >
+                    {file.appSymbol}
+                  </span>
+                  <span>{file.title}</span>
+                </div>
+                {(isSelected || isRetrieved || hovered || formation === 'daily-flow') && (
+                  <div
+                    className={`text-[10px] mt-0.5 ${
+                      isSelected ? 'text-slate-300' : 'text-slate-500'
+                    }`}
+                  >
+                    {file.locationPath}
+                  </div>
+                )}
+              </button>
+
+              {file.primaryUrl && (
+                <a
+                  href={file.primaryUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  title={`Launch ${file.title}`}
+                  className={`ml-1 px-1.5 py-0.5 rounded-md text-[10px] font-bold transition-colors ${
+                    isSelected
+                      ? 'bg-blue-500 hover:bg-blue-400 text-white'
+                      : 'bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white'
                   }`}
                 >
-                  {file.locationPath}
-                </div>
+                  ↗
+                </a>
               )}
             </div>
-          </button>
+          </div>
         </Html>
       )}
     </group>
